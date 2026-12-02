@@ -24,8 +24,8 @@ Commands:
   list     Print completed snapshots as JSON.
   restore  Restore a snapshot into an isolated destination.
 
-Backup commands require BACKUP_NAMESPACE and BACKUP_PASSWORD_FILE.
-BACKUP_HOST_ID_FILE defaults to /run/host-machine-id.
+Put settings in backup.yml and restore steps in restore.yml.
+If backup.yml has no password, Safeguard reads one line from stdin.
 `
 
 func run(args []string, output io.Writer) error {

@@ -12,6 +12,7 @@ import (
 )
 
 type definition struct {
+	Settings    *backupSettings
 	Limitations []string
 	Steps       []step
 }
@@ -82,7 +83,7 @@ func parseDefinition(source string) (definition, error) {
 	if decoder.Decode(&doc) != nil || len(doc.Content) != 1 || decoder.Decode(&extra) != io.EOF {
 		return definition{}, invalid
 	}
-	root, ok := fields(doc.Content[0], "version", "limitations", "steps")
+	root, ok := fields(doc.Content[0], "version", "limitations", "steps", "settings")
 	if !ok {
 		return definition{}, invalid
 	}
@@ -99,6 +100,13 @@ func parseDefinition(source string) (definition, error) {
 		return definition{}, invalid
 	}
 	result := definition{Limitations: limitations}
+	if node := root["settings"]; node != nil {
+		settings, err := parseBackupSettings(node)
+		if err != nil {
+			return definition{}, err
+		}
+		result.Settings = &settings
+	}
 	for _, node := range steps.Content {
 		operation, err := parseStep(node)
 		if err != nil {
@@ -107,6 +115,52 @@ func parseDefinition(source string) (definition, error) {
 		result.Steps = append(result.Steps, operation)
 	}
 	return result, nil
+}
+
+type backupSettings struct {
+	Namespace string
+	Password  string
+	Host      string
+	Retention retentionPolicy
+}
+
+func parseBackupSettings(node *yaml.Node) (backupSettings, error) {
+	var settings backupSettings
+	values, ok := fields(node, "namespace", "password", "host", "retention")
+	if !ok {
+		return settings, errors.New("invalid backup settings")
+	}
+	for name, node := range values {
+		value, valid := scalar(node, "!!str")
+		if name == "host" {
+			if _, empty := scalar(node, "!!null"); empty || (valid && value == "") {
+				continue
+			}
+			if !valid || !servicePattern.MatchString(value) {
+				return settings, errors.New("invalid backup host name")
+			}
+			settings.Host = strings.ToLower(value)
+			continue
+		}
+		if !valid || value == "" || strings.ContainsAny(value, "\x00\r\n") {
+			return settings, fmt.Errorf("invalid backup setting %s", name)
+		}
+		switch name {
+		case "namespace":
+			if !participantPattern.MatchString(value) {
+				return settings, errors.New("invalid backup namespace")
+			}
+			settings.Namespace = value
+		case "password":
+			settings.Password = value
+		case "retention":
+			settings.Retention = retentionPolicy(value)
+			if !settings.Retention.valid() {
+				return settings, errors.New("invalid backup retention policy")
+			}
+		}
+	}
+	return settings, nil
 }
 
 var stepFields = map[string][]string{

@@ -2,12 +2,45 @@ package safeguard
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
 )
+
+func TestReadHostID(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		mountedErr error
+		want       string
+		wantErr    error
+		paths      []string
+	}{
+		{"mounted ID", nil, "host", nil, []string{"/run/host-machine-id"}},
+		{"missing mount", os.ErrNotExist, "native", nil, []string{"/run/host-machine-id", "/etc/machine-id"}},
+		{"unreadable mount", os.ErrPermission, "", os.ErrPermission, []string{"/run/host-machine-id"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var paths []string
+			got, err := readHostID(func(path string) ([]byte, error) {
+				paths = append(paths, path)
+				if path == "/run/host-machine-id" {
+					if test.mountedErr != nil {
+						return nil, test.mountedErr
+					}
+					return []byte("host"), nil
+				}
+				return []byte("native"), nil
+			})
+			if string(got) != test.want || !errors.Is(err, test.wantErr) || !slices.Equal(paths, test.paths) {
+				t.Fatalf("readHostID() = %q, %v, read paths %v", got, err, paths)
+			}
+		})
+	}
+}
 
 func writeTestFile(t *testing.T, filename, data string) {
 	t.Helper()
@@ -31,15 +64,12 @@ func newRunnerFixture(t *testing.T) runnerFixture {
 	t.Helper()
 	root := t.TempDir()
 	f := runnerFixture{
-		project: testDir(t, root, "plane"), destination: testDir(t, root, "destination"),
+		project: testDir(t, root, "app"), destination: testDir(t, root, "destination"),
 		bin: testDir(t, root, "bin"), id: strings.Repeat("a", 64),
 		host: filepath.Join(root, "host"), log: filepath.Join(root, "commands"),
 	}
 	writeTestFile(t, f.host, strings.Repeat("a", 32))
 	t.Setenv("PATH", f.bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("BACKUP_NAMESPACE", "fixture")
-	t.Setenv("BACKUP_PASSWORD_FILE", filepath.Join(root, "password"))
-	t.Setenv("BACKUP_HOST_ID_FILE", f.host)
 	t.Setenv("TEST_SNAPSHOT", testDir(t, root, "snapshot"))
 	t.Setenv("TEST_SNAPSHOT_ID", f.id)
 	t.Setenv("TEST_LOG", f.log)
@@ -52,11 +82,18 @@ func (f runnerFixture) definitions(t *testing.T, capture, restore string) {
 	t.Helper()
 	header := "version: 1\nlimitations: []\nsteps:\n  - "
 	writeTestFile(t, filepath.Join(f.project, "backup.yml"), header+capture+"\n")
-	writeTestFile(t, filepath.Join(f.project, "recovery.yml"), header+restore+"\n")
+	writeTestFile(t, filepath.Join(f.project, "restore.yml"), header+restore+"\n")
+}
+
+func (f runnerFixture) readHostFile(path string) ([]byte, error) {
+	if path != "/run/host-machine-id" {
+		return nil, os.ErrNotExist
+	}
+	return os.ReadFile(f.host)
 }
 
 func (f runnerFixture) run(output *bytes.Buffer, action string, args ...string) error {
-	return Run(append([]string{action, f.project}, args...), output)
+	return runWithInput(append([]string{action, f.project}, args...), strings.NewReader("fixture password\n"), output, f.readHostFile)
 }
 
 func mustFailWith(t *testing.T, err error, message string) {
@@ -151,8 +188,6 @@ func TestRunnerLock(t *testing.T) {
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		t.Fatal(err)
 	}
-	// An inherited marker from the previous CLI must not bypass the lock.
-	t.Setenv("BACKUP_LOCK_HELD", "1")
 	var output bytes.Buffer
 	mustFailWith(t, f.run(&output, "list"), "already running")
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_UN); err != nil {
@@ -160,5 +195,109 @@ func TestRunnerLock(t *testing.T) {
 	}
 	if err := f.run(&output, "list"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestAdoptLegacyRepository(t *testing.T) {
+	f := newRunnerFixture(t)
+	backup := testDir(t, f.project, "backup")
+	repo := testDir(t, backup, "repository")
+	writeTestFile(t, filepath.Join(repo, "config"), "")
+	t.Setenv("TEST_LEGACY_IDENTITY", "original:app")
+	var output bytes.Buffer
+
+	mustFailWith(t, f.run(&output, "list"), "set the original namespace in backup.yml")
+	const legacyDefinition = `version: 1
+settings:
+  namespace: original
+limitations: []
+steps:
+  - {type: project-file, path: data, artifact: data, direction: capture}
+`
+	filename := filepath.Join(f.project, "backup.yml")
+	writeTestFile(t, filename, strings.Replace(legacyDefinition, "namespace: original", "namespace: wrong", 1))
+	mustFailWith(t, f.run(&output, "list"), "do not match legacy identity")
+	mustNotExist(t, filepath.Join(backup, "safeguard.json"))
+
+	writeTestFile(t, filename, legacyDefinition)
+
+	if err := f.run(&output, "list"); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filename, strings.Replace(legacyDefinition, "settings:\n  namespace: original\n", "", 1))
+	output.Reset()
+	if err := f.run(&output, "list"); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := loadSettings(backup, "", "", repository{}, false)
+	if err != nil || settings.Identity != "original:app" || settings.Retention != retainLastThree {
+		t.Fatalf("legacy settings = %+v, %v", settings, err)
+	}
+}
+
+func TestRunnerBackupSettings(t *testing.T) {
+	f := newRunnerFixture(t)
+	installCommand(t, f.bin, "docker", "identity")
+	noHostFiles := func(path string) ([]byte, error) {
+		t.Fatalf("read %s with a configured host", path)
+		return nil, os.ErrNotExist
+	}
+	t.Setenv("TEST_EXPECT_PASSWORD", "fixture secret")
+	log := filepath.Join(filepath.Dir(f.project), "restic.log")
+	t.Setenv("TEST_RESTIC_COMMANDS", log)
+	writeTestFile(t, filepath.Join(f.project, "data"), "fixture")
+	writeTestFile(t, filepath.Join(f.project, "backup.yml"), `version: 1
+settings:
+  namespace: example
+  host: Backup-Host
+  password: "fixture secret"
+  retention: daily-weekly
+limitations: []
+steps:
+  - {type: project-file, path: data, artifact: data, direction: capture}
+`)
+	writeTestFile(t, filepath.Join(f.project, "restore.yml"), `version: 1
+limitations: []
+steps:
+  - {type: project-file, path: data, artifact: data, direction: restore}
+`)
+	var output bytes.Buffer
+	if err := runWithInput([]string{"create", f.project}, strings.NewReader(""), &output, noHostFiles); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(log)
+	if err != nil || !strings.Contains(string(raw), "--tag example:app,complete --group-by  --keep-daily 7 --keep-weekly 4 --prune") {
+		t.Fatalf("configured retention was not applied: %q, %v", raw, err)
+	}
+	config, err := os.ReadFile(filepath.Join(f.project, "backup", "safeguard.json"))
+	if err != nil || strings.Contains(string(config), "fixture secret") {
+		t.Fatalf("repository settings could not be read or contained the password: %v", err)
+	}
+	t.Setenv("TEST_EXPECT_PASSWORD", "stdin secret")
+	const backupWithoutPassword = `version: 1
+settings:
+  host: backup-host
+limitations: []
+steps:
+  - {type: project-file, path: data, artifact: data, direction: capture}
+`
+	backupPath := filepath.Join(f.project, "backup.yml")
+	writeTestFile(t, backupPath, backupWithoutPassword)
+	if err := runWithInput([]string{"list", f.project}, strings.NewReader("stdin secret\nignored\n"), &output, noHostFiles); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(output.String(), f.id) {
+		t.Fatalf("missing snapshot ID in %q", output.String())
+	}
+	t.Setenv("TEST_DAEMON", "restore")
+	restoreArgs := []string{"restore", f.project, f.id, f.destination}
+	mustFailWith(t, runWithInput(restoreArgs, strings.NewReader("stdin secret\n"), &output, noHostFiles), "identity or recovery destination")
+	mustNotExist(t, filepath.Join(f.destination, "data"))
+	writeTestFile(t, backupPath, strings.Replace(backupWithoutPassword, "backup-host", "restore-host", 1))
+	if err := runWithInput(restoreArgs, strings.NewReader("stdin secret\n"), &output, noHostFiles); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := os.ReadFile(filepath.Join(f.destination, "data")); err != nil || string(raw) != "fixture" {
+		t.Fatalf("restored %q: %v", raw, err)
 	}
 }

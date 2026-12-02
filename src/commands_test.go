@@ -60,6 +60,16 @@ func fakeRestic(mode string, args []string) error {
 		return fmt.Errorf("unexpected restic arguments: %q", args)
 	}
 	repo, command := args[1], args[4]
+	if expected := os.Getenv("TEST_EXPECT_PASSWORD"); expected != "" {
+		if raw, err := os.ReadFile(args[3]); err != nil || string(raw) != expected+"\n" {
+			return errors.New("unexpected restic password")
+		}
+	}
+	if log := os.Getenv("TEST_RESTIC_COMMANDS"); log != "" {
+		if err := appendCommandLog(log, strings.Join(args[4:], " ")); err != nil {
+			return err
+		}
+	}
 	id := os.Getenv("TEST_SNAPSHOT_ID")
 	snapshot := os.Getenv("TEST_SNAPSHOT")
 	if mode == "retention" {
@@ -76,12 +86,25 @@ func fakeRestic(mode string, args []string) error {
 		}
 		return os.WriteFile(filepath.Join(repo, "config"), nil, 0o600)
 	case "snapshots":
-		if mode == "retention" || slices.Contains(args[5:], "fixture:plane,pending") {
+		if mode == "retention" {
 			return encoder.Encode([]any{})
 		}
-		if slices.Contains(args[5:], "fixture:plane,complete") {
+		var identity string
+		tag := slices.Index(args, "--tag")
+		if tag >= 0 && tag+1 < len(args) {
+			filter, phase, ok := strings.Cut(args[tag+1], ",")
+			if ok && phase == "pending" {
+				return encoder.Encode([]any{})
+			}
+			if ok && phase == "complete" {
+				identity = filter
+			}
+		} else {
+			identity = os.Getenv("TEST_LEGACY_IDENTITY")
+		}
+		if identity != "" {
 			return encoder.Encode([]any{map[string]any{
-				"id": id, "time": "2026-01-01", "tags": []string{"fixture:plane", "complete"},
+				"id": id, "time": "2026-01-01", "tags": []string{identity, "complete"},
 			}})
 		}
 	case "backup":

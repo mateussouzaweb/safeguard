@@ -1,12 +1,58 @@
 # Safeguard
 
-Safeguard runs service-owned backup and recovery definitions using Docker Compose and restic. It keeps an encrypted restic repository under each service's `backup/repository/` directory and retains the three most recent verified snapshots.
+Safeguard perform consistent backup and recovery steps from YAML files.
 
-The runtime image is `ghcr.io/mateussouzaweb/safeguard:latest`. The host needs Docker with access to the service containers. The image contains the Safeguard Go binary, Docker Compose, and restic. To use a Linux release binary directly, install Docker Compose and restic on the host and set the same backup environment variables.
+- Can be used to perform backup and restoration for config files, databases, uploads, logs, etc.
+- Each service defines the operations needed to capture and restore its data into consistent steps. 
+- It uses Restic under the hood for service-owned backups and recovery.
+- It keeps an encrypted Restic repository under each service's `backup/repository/` directory.
 
-## Prepare a service
+For easier usage, the provided Docker image already provides Safeguard and Restic programs inside it. Direct host usage requires Docker Engine, Docker Compose, Restic and Safeguard programs installed on host. 
 
-Place `backup.yml` and `recovery.yml` in the service's Compose project directory. Both files use `version: 1`, a `limitations` list, and ordered `steps`. The runner validates both files before capture. Service definitions can use these operations:
+## Usage
+
+Place `backup.yml` and `restore.yml` files in the project directory.
+
+```bash
+cd project/
+vim backup.yml
+vim restore.yml
+```
+
+The following example for `backup.yml` captures a project-local file named `app.conf` to perform backup.
+
+```yaml
+# backup.yml
+version: 1
+settings:
+  namespace: production
+  host: project
+  password: "replace-with-your-repository-password"
+  retention: daily-weekly
+limitations:
+  - Only app.conf is captured.
+steps:
+  - type: project-file
+    path: app.conf
+    artifact: app-config
+    direction: capture
+```
+
+The restore definition for `restore.yml` reads the same `app-config` artifact and writes `app.conf` into the destination project.
+
+```yaml
+# restore.yml
+version: 1
+limitations:
+  - Start the service manually after verifying the restored configuration.
+steps:
+  - type: project-file
+    path: app.conf
+    artifact: app-config
+    direction: restore
+```
+
+Service definitions can use these operations:
 
 - `compose-exec`: run a command in an existing service, optionally reading an artifact from `input` or writing stdout to `output`.
 - `compose-copy`: capture a directory as a tar artifact or restore it into an empty container directory. Restore requires `requireEmpty: true`.
@@ -16,55 +62,62 @@ Place `backup.yml` and `recovery.yml` in the service's Compose project directory
 - `compose-control`: stop or start a service during recovery.
 - `project-file`: capture or restore a project file. Restoration refuses to replace an existing file unless `replace: true` is set.
 
-Artifact and project paths must be relative and cannot contain `..`. Commands are argument arrays. Keep credentials in the service's existing secret configuration, not in these definitions.
+## Running
 
-## Run manually
-
-Use `safeguard --help` to see the available commands and `safeguard --version` to print the build version. Local builds report `dev` by default.
-
-Create a protected file containing the restic password, and keep an independently recoverable copy. Set the variables below to match the host. `project_root` must contain both the source project and any recovery destination; mount it at the same absolute path inside the container so Docker Compose can resolve bind mounts.
+Use `safeguard --help` to see the available commands.
 
 ```bash
-project_root=/home/ubuntu
-project_dir=/home/ubuntu/minio
-password_file=/secure/location/safeguard-password
-namespace=routineone-production
-
+# Run with docker wrapper if necessary
+# Otherwise, use binaries from releases
 safeguard() {
-    docker run --rm \
-        --mount type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock \
-        --mount type=bind,src=/etc/machine-id,dst=/run/host-machine-id,readonly \
-        --mount "type=bind,src=$project_root,dst=$project_root" \
-        --mount "type=bind,src=$password_file,dst=/run/backup-password,readonly" \
-        --env "BACKUP_NAMESPACE=$namespace" \
-        --env BACKUP_PASSWORD_FILE=/run/backup-password \
-        --env BACKUP_HOST_ID_FILE=/run/host-machine-id \
-        ghcr.io/mateussouzaweb/safeguard:latest "$@"
+  docker run --rm -i \
+    --mount "type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock" \
+    --mount "type=bind,src=$PWD,dst=$PWD" \
+    ghcr.io/mateussouzaweb/safeguard:latest "$@"
 }
 
-safeguard create "$project_dir"
-safeguard list "$project_dir"
+cd project/
+safeguard create "$PWD"
+safeguard list "$PWD"
 ```
 
-`list` returns JSON containing the full snapshot IDs and capture times. On a separate recovery host, make the source project directory, its recovery definition, its `backup/` directory, and the same password available. Prepare an isolated Compose destination using matching container images, then select a snapshot explicitly:
+For a definition without `settings.password`, supply the password as the first line of stdin:
 
 ```bash
-safeguard restore "$project_dir" SNAPSHOT_ID /home/ubuntu/minio-recovery
+safeguard create "$PWD" < /secure/location/safeguard-password
 ```
 
-The recovery host must have a different machine ID and Docker daemon ID from the source. The destination project must have no published ports, use isolated internal networks, and use project-local writable bind mounts or unshared local Docker volumes. Existing containers and configured images must match the snapshot. Volume-copy recovery requires an empty target volume. Verify independently that the source and destination do not share underlying storage.
+Executing `create` will perform the backup setup and writes the identity to `backup/safeguard.json` - keep that file alongside the repository when moving or recovering it. To adopt a repository created by an older version, set `settings.namespace` to the original namespace and run `safeguard list "$PWD"` once. Use the original project directory name and password. The resulting settings preserve the original snapshot identity and three-snapshot retention policy.
+
+Executing `list` returns JSON containing the full snapshot IDs and capture times. On a separate recovery host, make the source project directory, its `backup.yml`, restore definition, `backup/` directory, and the same password available. Prepare an isolated Compose destination using matching container images, then select a snapshot explicitly:
+
+```bash
+safeguard restore "$PWD" "$SNAPSHOT_ID" /home/ubuntu/example-service-recovery
+```
+
+The recovery host must have a different host identity and Docker daemon ID from the source. If you set `settings.host`, give each host its own name. The destination project must have no published ports, use isolated internal networks, and use project-local writable bind mounts or unshared local Docker volumes. Existing containers and configured images must match the snapshot. Volume-copy recovery requires an empty target volume. Verify independently that the source and destination do not share underlying storage.
 
 Recovery definitions and container image IDs must match those recorded at capture. A failed recovery can leave the isolated destination partially restored or stopped; inspect it before retrying. Safeguard does not automatically bring the recovered project into production.
 
 ## Scheduling and storage
 
-The infrastructure integration runs the same image through a systemd timer. Configure the backup service with enabled participants, a UTC start time, and a secret password. Backup jobs do not stop services. MinIO and Traefik volume copies are taken live and can be inconsistent if files change during capture. The MongoDB dump can reflect writes from different points in time; RabbitMQ queued messages are excluded.
+Set the retention policy with `settings.retention` in `backup.yml`.
+
+| Value | Completed snapshots kept |
+| --- | --- |
+| `none` | All snapshots. This is the default for new repositories. |
+| `last-three` | The three most recent snapshots. This is the default for adopted legacy repositories. |
+| `daily-weekly` | One snapshot per period for the seven most recent days and four most recent weeks that contain backups. |
+
+Safeguard applies retention only after the new snapshot passes verification.
+
+The infrastructure integration runs the same image through a systemd timer. Configure the backup service with enabled participants, a UTC start time, and a secret password. Backup jobs do not stop services. Live volume copies can be inconsistent if files change during capture. Use the `limitations` list to document consistency guarantees and any data the backup excludes.
 
 These repositories reside on the same VM disk as the services. Protect them with independently retained VM snapshots or another separate copy. Monitor job failures and backup freshness independently, and rehearse recovery before relying on the backups.
 
 ## Development
 
-From this directory, use Go 1.24 or later to test and build the runner:
+Use Go to test and build the runner. Generated builds will be available in `bin/` folder:
 
 ```bash
 go test ./...
@@ -72,5 +125,3 @@ go build -o bin/safeguard ./cmd/safeguard
 go run build.go
 docker build -t safeguard:local .
 ```
-
-`go run build.go` builds Linux amd64 and arm64 binaries in `bin/` for the GitHub release workflow. The Docker workflow builds the image for those same architectures.

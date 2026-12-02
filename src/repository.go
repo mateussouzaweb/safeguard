@@ -62,18 +62,28 @@ func (repo repository) initialize() error {
 	return repo.run("", nil, "init")
 }
 
-func (repo repository) inventory(tag string) ([]snapshotEntry, error) {
+type snapshotRecord struct {
+	ID   string
+	Time *string
+	Tags []string
+}
+
+func (repo repository) snapshotRecords(args ...string) ([]snapshotRecord, error) {
 	var output bytes.Buffer
-	if err := repo.run("", &output, "snapshots", "--json", "--tag", repo.identity+","+tag); err != nil {
+	if err := repo.run("", &output, append([]string{"snapshots", "--json"}, args...)...); err != nil {
 		return nil, err
 	}
-	var records []struct {
-		ID   string
-		Time *string
-		Tags []string
-	}
+	var records []snapshotRecord
 	if err := json.Unmarshal(output.Bytes(), &records); err != nil || records == nil {
-		return nil, fmt.Errorf("invalid %s snapshot inventory", tag)
+		return nil, errors.New("invalid snapshot inventory")
+	}
+	return records, nil
+}
+
+func (repo repository) inventory(tag string) ([]snapshotEntry, error) {
+	records, err := repo.snapshotRecords("--tag", repo.identity+","+tag)
+	if err != nil {
+		return nil, err
 	}
 	result := make([]snapshotEntry, 0, len(records))
 	for _, record := range records {
@@ -102,7 +112,7 @@ func (repo repository) clearPending() error {
 	return repo.run("", nil, append(args, "--prune")...)
 }
 
-func (repo repository) capture(source string) error {
+func (repo repository) capture(source string, policy retentionPolicy) error {
 	if err := repo.clearPending(); err != nil {
 		return err
 	}
@@ -140,7 +150,18 @@ func (repo repository) capture(source string) error {
 	if err := repo.run("", nil, "tag", "--remove", "pending", "--add", "complete", id); err != nil {
 		return err
 	}
-	return repo.run("", nil, "forget", "--tag", repo.identity+",complete", "--group-by", "", "--keep-last", "3", "--prune")
+	args := []string{"forget", "--tag", repo.identity + ",complete", "--group-by", ""}
+	switch policy {
+	case retainLastThree:
+		args = append(args, "--keep-last", "3")
+	case retainDailyWeekly:
+		args = append(args, "--keep-daily", "7", "--keep-weekly", "4")
+	case retainAll:
+		return nil
+	default:
+		return errors.New("invalid retention policy")
+	}
+	return repo.run("", nil, append(args, "--prune")...)
 }
 
 func (repo repository) restore(id, destination string) error {
