@@ -1,0 +1,19 @@
+FROM --platform=$BUILDPLATFORM golang:1.24-alpine AS build
+
+WORKDIR /app
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd/ ./cmd/
+COPY src/ ./src/
+
+ARG TARGETOS
+ARG TARGETARCH
+RUN CGO_ENABLED=0 GOOS="${TARGETOS:-linux}" GOARCH="${TARGETARCH:-$(go env GOARCH)}" \
+    go build -buildvcs=false -trimpath -o /out/safeguard ./cmd/safeguard
+
+FROM alpine:3.22
+
+RUN apk add --no-cache ca-certificates docker-cli docker-cli-compose restic
+COPY --from=build /out/safeguard /usr/local/bin/safeguard
+
+ENTRYPOINT ["/usr/local/bin/safeguard"]

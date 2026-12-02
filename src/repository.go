@@ -1,0 +1,162 @@
+package safeguard
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+type repository struct{ directory, passwordFile, identity string }
+
+type snapshotEntry struct {
+	ID   string `json:"id"`
+	Time string `json:"time"`
+}
+
+var fullSnapshotID = regexp.MustCompile(`^[0-9a-f]{64}$`)
+var reportedSnapshotID = regexp.MustCompile(`^[0-9a-f]{8,64}$`)
+
+func (repo repository) run(cwd string, output io.Writer, args ...string) error {
+	cmd := exec.Command("restic", append([]string{"--repo", repo.directory, "--password-file", repo.passwordFile}, args...)...)
+	cmd.Dir = cwd
+	var stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = output, &stderr
+	if err := cmd.Run(); err != nil {
+		diagnostic := "check repository access and available disk space"
+		message := strings.ToLower(stderr.String())
+		switch {
+		case strings.Contains(message, "no space left on device"):
+			diagnostic = "disk is full"
+		case strings.Contains(message, "wrong password"), strings.Contains(message, "no key found"):
+			diagnostic = "repository authentication failed"
+		case strings.Contains(message, "permission denied"):
+			diagnostic = "repository access was denied"
+		}
+		return fmt.Errorf("restic %s failed: %s", args[0], diagnostic)
+	}
+	return nil
+}
+
+func (repo repository) initialize() error {
+	if _, err := os.Stat(filepath.Join(repo.directory, "config")); err == nil {
+		return nil
+	}
+	entries, err := os.ReadDir(repo.directory)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if len(entries) != 0 {
+		return errors.New("refusing to initialize a nonempty backup directory")
+	}
+	if err := os.MkdirAll(repo.directory, 0o700); err != nil {
+		return err
+	}
+	return repo.run("", nil, "init")
+}
+
+func (repo repository) inventory(tag string) ([]snapshotEntry, error) {
+	var output bytes.Buffer
+	if err := repo.run("", &output, "snapshots", "--json", "--tag", repo.identity+","+tag); err != nil {
+		return nil, err
+	}
+	var records []struct {
+		ID   string
+		Time *string
+		Tags []string
+	}
+	if err := json.Unmarshal(output.Bytes(), &records); err != nil || records == nil {
+		return nil, fmt.Errorf("invalid %s snapshot inventory", tag)
+	}
+	result := make([]snapshotEntry, 0, len(records))
+	for _, record := range records {
+		if !fullSnapshotID.MatchString(record.ID) || !slices.Contains(record.Tags, repo.identity) ||
+			!slices.Contains(record.Tags, tag) || (tag == "complete" && record.Time == nil) {
+			return nil, fmt.Errorf("invalid %s snapshot inventory", tag)
+		}
+		entry := snapshotEntry{ID: record.ID}
+		if record.Time != nil {
+			entry.Time = *record.Time
+		}
+		result = append(result, entry)
+	}
+	return result, nil
+}
+
+func (repo repository) clearPending() error {
+	entries, err := repo.inventory("pending")
+	if err != nil || len(entries) == 0 {
+		return err
+	}
+	args := []string{"forget"}
+	for _, entry := range entries {
+		args = append(args, entry.ID)
+	}
+	return repo.run("", nil, append(args, "--prune")...)
+}
+
+func (repo repository) capture(source string) error {
+	if err := repo.clearPending(); err != nil {
+		return err
+	}
+	var output bytes.Buffer
+	if err := repo.run(source, &output, "backup", "--json", "--tag", repo.identity, "--tag", "pending", "."); err != nil {
+		return errors.Join(err, repo.clearPending())
+	}
+	decoder := json.NewDecoder(&output)
+	var id string
+	found := false
+	for {
+		var event struct {
+			Type string `json:"message_type"`
+			ID   string `json:"snapshot_id"`
+		}
+		if err := decoder.Decode(&event); err != nil {
+			if err == io.EOF {
+				break
+			}
+			return errors.New("invalid restic backup output")
+		}
+		if event.Type == "summary" && !found {
+			id, found = event.ID, true
+		}
+	}
+	if !reportedSnapshotID.MatchString(id) {
+		return errors.New("restic did not report a snapshot")
+	}
+	if err := repo.run("", nil, "check", "--read-data"); err != nil {
+		if repo.clearPending() != nil {
+			return errors.New("backup verification failed and the pending snapshot could not be removed")
+		}
+		return err
+	}
+	if err := repo.run("", nil, "tag", "--remove", "pending", "--add", "complete", id); err != nil {
+		return err
+	}
+	return repo.run("", nil, "forget", "--tag", repo.identity+",complete", "--group-by", "", "--keep-last", "3", "--prune")
+}
+
+func (repo repository) restore(id, destination string) error {
+	const invalid = "snapshot does not belong to this participant"
+	if !fullSnapshotID.MatchString(id) {
+		return errors.New(invalid)
+	}
+	entries, err := repo.inventory("complete")
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(entries, func(entry snapshotEntry) bool { return entry.ID == id }) {
+		return errors.New(invalid)
+	}
+	if err := repo.run("", nil, "check", "--read-data"); err != nil {
+		return err
+	}
+	return repo.run("", nil, "restore", id, "--target", destination)
+}
