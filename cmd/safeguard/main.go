@@ -10,22 +10,21 @@ import (
 )
 
 // Set by the release build using the Go linker.
-var version = "1.0.0"
+var version = "development"
 
 const usage = `Usage:
-  safeguard create <project>
-  safeguard list <project>
-  safeguard restore <project> <snapshot-id> <destination>
+  safeguard backup [--project <path>]
+  safeguard list [--project <path>]
+  safeguard restore [--project <path>] --snapshot <snapshot-id> [--destination <path>]
   safeguard -h | --help
   safeguard -v | --version
 
-Commands:
-  create   Capture and verify a backup snapshot.
-  list     Print completed snapshots as JSON.
-  restore  Restore a snapshot into an isolated destination.
+The project defaults to the current directory.
 
-Put settings in backup.yml and restore steps in restore.yml.
-If backup.yml has no password, Safeguard reads one line from stdin.
+Commands:
+  backup   Capture and verify a backup snapshot.
+  list     Print completed snapshots as JSON.
+  restore  Restore a snapshot. The destination defaults to the project directory.
 `
 
 func run(args []string, output io.Writer) error {

@@ -1,10 +1,13 @@
 package safeguard
 
 import (
+	"bufio"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"flag"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -17,7 +20,6 @@ type manifest struct {
 	Version      int               `json:"version"`
 	Identity     string            `json:"identity"`
 	Daemon       string            `json:"daemon"`
-	Host         string            `json:"host"`
 	Limitations  []string          `json:"limitations"`
 	RecoveryHash string            `json:"recoveryHash"`
 	Images       map[string]string `json:"images"`
@@ -27,23 +29,14 @@ type manifest struct {
 const manifestFile = ".backup-manifest.json"
 
 var participantPattern = regexp.MustCompile(`^[a-zA-Z0-9_.-]+$`)
-var hostPattern = regexp.MustCompile(`^[a-f0-9]{32}$`)
 
-func readIdentities(configuredHost string, readHostFile func(string) ([]byte, error)) (daemon, host string, err error) {
-	docker, err := dockerProject("").output("info", "--format", "{{.ID}}")
-	daemon = strings.TrimSpace(string(docker))
+func readDockerDaemon() (string, error) {
+	raw, err := dockerProject("").output("info", "--format", "{{.ID}}")
+	daemon := strings.TrimSpace(string(raw))
 	if err != nil || daemon == "" {
-		return "", "", errors.New("cannot identify Docker daemon")
+		return "", errors.New("cannot identify Docker daemon")
 	}
-	if configuredHost != "" {
-		return daemon, configuredHost, nil
-	}
-	raw, err := readHostID(readHostFile)
-	host = strings.TrimSpace(string(raw))
-	if err != nil || !hostPattern.MatchString(host) {
-		return "", "", errors.New("cannot identify backup host")
-	}
-	return daemon, host, nil
+	return daemon, nil
 }
 
 func realPath(filename string) (string, error) {
@@ -67,42 +60,82 @@ func readDefinition(project, name string) (definition, string, error) {
 	return parsed, hex.EncodeToString(hash[:]), err
 }
 
-func readRestoreDefinition(project string) (definition, string, error) {
-	parsed, hash, err := readDefinition(project, "restore.yml")
-	return parsed, hash, err
-}
-
-func readHostID(readFile func(string) ([]byte, error)) ([]byte, error) {
-	raw, err := readFile("/run/host-machine-id")
-	if errors.Is(err, os.ErrNotExist) {
-		return readFile("/etc/machine-id")
-	}
-	return raw, err
+func readRecoveryDefinition(project string) (definition, string, error) {
+	return readDefinition(project, "recovery.yml")
 }
 
 // Run executes the backup CLI.
 func Run(args []string, output io.Writer) error {
-	return runWithInput(args, os.Stdin, output, os.ReadFile)
+	var terminal *os.File
+	var input *bufio.Reader
+	defer func() {
+		if terminal != nil {
+			terminal.Close()
+		}
+	}()
+	confirm := func(prompt string) error {
+		if terminal == nil {
+			var err error
+			terminal, err = os.OpenFile("/dev/tty", os.O_RDWR, 0)
+			if err != nil {
+				return fmt.Errorf("recovery requires an interactive terminal: %w", err)
+			}
+			input = bufio.NewReader(terminal)
+		}
+		return confirmRecovery(input, terminal, prompt)
+	}
+	return runWithInput(args, os.Stdin, output, confirm)
 }
 
-func runWithInput(args []string, input io.Reader, output io.Writer, readHostFile func(string) ([]byte, error)) error {
+func confirmRecovery(input *bufio.Reader, output io.Writer, prompt string) error {
+	if _, err := fmt.Fprintf(output, "%s [y/yes to continue] ", prompt); err != nil {
+		return err
+	}
+	response, err := input.ReadString('\n')
+	if err == nil {
+		switch strings.TrimSpace(response) {
+		case "Y", "y", "Yes", "yes":
+			return nil
+		}
+	}
+	return errors.New("recovery confirmation declined or unavailable")
+}
+
+func runWithInput(args []string, input io.Reader, output io.Writer, confirm func(string) error) error {
 	if len(args) == 0 {
-		return errors.New("expected create, list, or restore")
+		return errors.New("expected backup, list, or restore")
 	}
 	action := args[0]
+	syntax := action + " [--project <path>]"
+	flags := flag.NewFlagSet(action, flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	project := flags.String("project", ".", "project directory")
+	var snapshot, destination string
 	switch action {
-	case "create", "list":
-		if len(args) != 2 || args[1] == "" {
-			return errors.New("expected " + action + " <project>")
-		}
+	case "backup", "list":
 	case "restore":
-		if len(args) != 4 || args[1] == "" || args[2] == "" || args[3] == "" {
-			return errors.New("expected restore <project> <snapshot-id> <destination>")
-		}
+		syntax += " --snapshot <snapshot-id> [--destination <path>]"
+		flags.StringVar(&snapshot, "snapshot", "", "snapshot ID")
+		flags.Func("destination", "recovery destination", func(value string) error {
+			if value == "" {
+				return errors.New("destination path must not be empty")
+			}
+			destination = value
+			return nil
+		})
 	default:
-		return errors.New("expected create, list, or restore")
+		return errors.New("expected backup, list, or restore")
 	}
-	source, err := realPath(args[1])
+	if err := flags.Parse(args[1:]); err != nil {
+		return fmt.Errorf("%s: %w", syntax, err)
+	}
+	if flags.NArg() != 0 || *project == "" || (action == "restore" && snapshot == "") {
+		return errors.New("expected " + syntax)
+	}
+	if destination == "" {
+		destination = *project
+	}
+	source, err := realPath(*project)
 	if err != nil {
 		return err
 	}
@@ -123,7 +156,7 @@ func runWithInput(args []string, input io.Reader, output io.Writer, readHostFile
 		return errors.New("backup operation failed or is already running")
 	}
 	backupDefinition, _, err := readDefinition(source, "backup.yml")
-	if err != nil && (action == "create" || !errors.Is(err, os.ErrNotExist)) {
+	if err != nil && (action == "backup" || !errors.Is(err, os.ErrNotExist)) {
 		return err
 	}
 	var config backupSettings
@@ -131,7 +164,7 @@ func runWithInput(args []string, input io.Reader, output io.Writer, readHostFile
 		config = *backupDefinition.Settings
 	}
 	repo := repository{directory: filepath.Join(backup, "repository")}
-	if action != "create" {
+	if action != "backup" {
 		if _, err := os.Stat(filepath.Join(repo.directory, "config")); errors.Is(err, os.ErrNotExist) {
 			if action == "list" {
 				return json.NewEncoder(output).Encode([]snapshotEntry{})
@@ -147,7 +180,7 @@ func runWithInput(args []string, input io.Reader, output io.Writer, readHostFile
 	}
 	defer cleanup()
 	repo.passwordFile = password
-	settings, err := loadSettings(backup, filepath.Base(source), config.Namespace, repo, action == "create")
+	settings, err := loadSettings(backup, filepath.Base(source), config.Namespace, repo, action == "backup")
 	if err != nil {
 		return err
 	}
@@ -157,8 +190,8 @@ func runWithInput(args []string, input io.Reader, output io.Writer, readHostFile
 		policy = settings.Retention
 	}
 	switch action {
-	case "create":
-		return capture(source, backupDefinition, readHostFile, repo, policy)
+	case "backup":
+		return capture(source, backupDefinition, repo, policy)
 	case "list":
 		entries, err := repo.inventory("complete")
 		if err != nil {
@@ -166,12 +199,12 @@ func runWithInput(args []string, input io.Reader, output io.Writer, readHostFile
 		}
 		return json.NewEncoder(output).Encode(entries)
 	default:
-		return restore(source, args[2], args[3], config.Host, readHostFile, repo)
+		return restore(source, snapshot, destination, repo, confirm)
 	}
 }
 
-func capture(source string, backup definition, readHostFile func(string) ([]byte, error), repo repository, policy retentionPolicy) error {
-	recovery, hash, err := readRestoreDefinition(source)
+func capture(source string, backup definition, repo repository, policy retentionPolicy) error {
+	recovery, hash, err := readRecoveryDefinition(source)
 	if err != nil {
 		return err
 	}
@@ -204,16 +237,15 @@ func capture(source string, backup definition, readHostFile func(string) ([]byte
 	if err := executeSteps(backup.Steps, source, temporary, "capture"); err != nil {
 		return err
 	}
-	var configuredHost string
-	if backup.Settings != nil {
-		configuredHost = backup.Settings.Host
-	}
-	daemon, host, err := readIdentities(configuredHost, readHostFile)
-	if err != nil {
-		return err
+	var daemon string
+	if len(services) != 0 {
+		daemon, err = readDockerDaemon()
+		if err != nil {
+			return err
+		}
 	}
 	record := manifest{
-		Version: 1, Identity: repo.identity, Daemon: daemon, Host: host,
+		Version: 1, Identity: repo.identity, Daemon: daemon,
 		Limitations: backup.Limitations, RecoveryHash: hash, Images: images, ImageIDs: actual,
 	}
 	file, err := os.OpenFile(filepath.Join(temporary, manifestFile), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
@@ -238,16 +270,25 @@ func matchImages(services []string, current, expected map[string]string) bool {
 	return true
 }
 
-func restore(source, id, destinationPath, configuredHost string, readHostFile func(string) ([]byte, error), repo repository) error {
+func restore(source, id, destinationPath string, repo repository, confirm func(string) error) error {
 	destination, err := realPath(destinationPath)
 	if err != nil {
 		return err
 	}
-	if inside(source, destination) || inside(destination, source) {
+	inPlace := source == destination
+	if !inPlace && (inside(source, destination) || inside(destination, source)) {
 		return errors.New("recovery destination overlaps source")
 	}
-	definition, hash, err := readRestoreDefinition(source)
+	definition, hash, err := readRecoveryDefinition(source)
 	if err != nil {
+		return err
+	}
+	prompt := fmt.Sprintf("Begin recovery of snapshot %q into %q?", id, destination)
+	if inPlace {
+		prompt = "In-place recovery may overwrite project files, change live service data, or interrupt services. " +
+			"If recovery stops or fails, completed changes remain applied.\n" + prompt
+	}
+	if err := confirm(prompt); err != nil {
 		return err
 	}
 	temporary, err := os.MkdirTemp("", "restore-")
@@ -266,21 +307,17 @@ func restore(source, id, destinationPath, configuredHost string, readHostFile fu
 	if json.Unmarshal(raw, &record) != nil {
 		return errors.New("invalid backup manifest")
 	}
-	if record.Version != 1 || record.Identity != repo.identity || record.Daemon == "" || record.Host == "" {
-		return errors.New("backup identity or recovery destination is invalid")
+	if record.Version != 1 || record.Identity != repo.identity {
+		return errors.New("backup manifest identity is invalid")
 	}
-	daemon, host, err := readIdentities(configuredHost, readHostFile)
-	if err != nil {
-		return err
-	}
-	if daemon == record.Daemon || host == record.Host {
-		return errors.New("backup identity or recovery destination is invalid")
+	services := serviceNames(definition)
+	if len(services) != 0 && record.Daemon == "" {
+		return errors.New("backup manifest is missing Docker metadata")
 	}
 	if record.RecoveryHash != hash {
 		return errors.New("recovery definition is incompatible with the snapshot")
 	}
 	project := dockerProject(destination)
-	services := serviceNames(definition)
 	config, err := project.config(services)
 	if err != nil {
 		return err
@@ -309,8 +346,18 @@ func restore(source, id, destinationPath, configuredHost string, readHostFile fu
 	if err := validateRestoreArtifacts(definition.Steps, temporary); err != nil {
 		return err
 	}
-	if err := project.validateDestination(services, config); err != nil {
-		return err
+	if !inPlace {
+		if err := project.validateDestination(services, config); err != nil {
+			return err
+		}
 	}
-	return executeSteps(definition.Steps, destination, temporary, "restore")
+	for _, operation := range definition.Steps {
+		if err := confirm(fmt.Sprintf("Run recovery step %q (%s %s)?", operation.ID, operation.Context, operation.Action)); err != nil {
+			return fmt.Errorf("step %q: %w", operation.ID, err)
+		}
+		if err := executeStep(operation, destination, temporary, "restore"); err != nil {
+			return fmt.Errorf("step %q: %w", operation.ID, err)
+		}
+	}
+	return nil
 }

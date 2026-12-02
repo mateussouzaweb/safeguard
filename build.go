@@ -9,7 +9,7 @@ import (
 func main() {
 	version := os.Getenv("SAFEGUARD_VERSION")
 	if version == "" {
-		version = "1.0.0"
+		version = "development"
 	}
 	if err := os.MkdirAll("bin", 0o755); err != nil {
 		fmt.Fprintln(os.Stderr, err)

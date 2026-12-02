@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 )
 
@@ -62,8 +61,7 @@ func passwordPath(input io.Reader, configured string) (string, func(), error) {
 	return filename, cleanup, nil
 }
 
-// loadSettings runs under the project lock. Older repositories retain their
-// snapshot tag and retention policy when the sidecar is first written.
+// loadSettings runs under the project lock.
 func loadSettings(backup, participant, namespace string, repo repository, creating bool) (repositorySettings, error) {
 	filename := filepath.Join(backup, "safeguard.json")
 	raw, err := os.ReadFile(filename)
@@ -78,47 +76,26 @@ func loadSettings(backup, participant, namespace string, repo repository, creati
 		return repositorySettings{}, err
 	}
 
+	if !creating {
+		return repositorySettings{}, errors.New("existing repository requires backup/safeguard.json")
+	}
 	_, err = os.Stat(filepath.Join(repo.directory, "config"))
-	var settings repositorySettings
-	switch {
-	case err == nil:
-		if !participantPattern.MatchString(namespace) || !participantPattern.MatchString(participant) {
-			return settings, errors.New("existing repository has no backup/safeguard.json; set the original namespace in backup.yml to adopt it")
+	if err == nil {
+		return repositorySettings{}, errors.New("existing repository requires backup/safeguard.json")
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return repositorySettings{}, err
+	}
+	settings := repositorySettings{Retention: retainAll}
+	if namespace == "" {
+		settings.Identity = "safeguard-" + rand.Text()
+	} else {
+		if !participantPattern.MatchString(participant) {
+			return repositorySettings{}, errors.New("project directory name is invalid for a configured namespace")
 		}
-		settings = repositorySettings{Identity: namespace + ":" + participant, Retention: retainLastThree}
-		if err := repo.verifyLegacyIdentity(settings.Identity); err != nil {
-			return repositorySettings{}, err
-		}
-	case !errors.Is(err, os.ErrNotExist):
-		return settings, err
-	case !creating:
-		return settings, nil
-	default:
-		settings = repositorySettings{Retention: retainAll}
-		if namespace == "" {
-			settings.Identity = "safeguard-" + rand.Text()
-		} else {
-			if !participantPattern.MatchString(participant) {
-				return settings, errors.New("project directory name is invalid for a configured namespace")
-			}
-			settings.Identity = namespace + ":" + participant
-		}
+		settings.Identity = namespace + ":" + participant
 	}
 	return settings, writeSettings(filename, settings)
-}
-
-func (repo repository) verifyLegacyIdentity(identity string) error {
-	records, err := repo.snapshotRecords()
-	if err != nil {
-		return err
-	}
-	for _, record := range records {
-		if !slices.Contains(record.Tags, identity) ||
-			(!slices.Contains(record.Tags, "pending") && !slices.Contains(record.Tags, "complete")) {
-			return fmt.Errorf("repository snapshots do not match legacy identity %q", identity)
-		}
-	}
-	return nil
 }
 
 func writeSettings(filename string, settings repositorySettings) error {

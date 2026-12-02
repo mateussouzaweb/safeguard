@@ -2,6 +2,7 @@ package safeguard
 
 import (
 	"archive/tar"
+	"compress/gzip"
 	"errors"
 	"fmt"
 	"io"
@@ -46,6 +47,13 @@ func safePath(root, relative string, writing bool) (string, error) {
 func runCompose(project string, args []string, input, output string) error {
 	cmd := exec.Command("docker", append([]string{"compose"}, args...)...)
 	cmd.Dir = project
+	if err := runCommand(cmd, input, output); err != nil {
+		return fmt.Errorf("Docker Compose %s failed (%w); check the service and Docker logs", args[0], err)
+	}
+	return nil
+}
+
+func runCommand(cmd *exec.Cmd, input, output string) error {
 	if input != "" {
 		file, err := os.Open(input)
 		if err != nil {
@@ -65,7 +73,7 @@ func runCompose(project string, args []string, input, output string) error {
 		cmd.Stdout = outputFile
 	}
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("Docker Compose %s failed (%w); check the service and Docker logs", args[0], err)
+		return err
 	}
 	if outputFile != nil {
 		info, err := outputFile.Stat()
@@ -79,16 +87,29 @@ func runCompose(project string, args []string, input, output string) error {
 	return nil
 }
 
-func checkArchive(file string, empty bool) error {
+func checkArchive(file string, empty, compressed bool) error {
 	f, err := os.Open(file)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	reader := tar.NewReader(f)
+	var stream io.Reader = f
+	if compressed {
+		gzipReader, err := gzip.NewReader(f)
+		if err != nil {
+			return err
+		}
+		defer gzipReader.Close()
+		stream = gzipReader
+	}
+	reader := tar.NewReader(stream)
 	for {
 		header, err := reader.Next()
 		if err == io.EOF {
+			if compressed {
+				_, err := io.Copy(io.Discard, stream)
+				return err
+			}
 			return nil
 		}
 		if empty {
@@ -106,7 +127,7 @@ func checkArchive(file string, empty bool) error {
 func validateRestoreArtifacts(steps []step, artifacts string) error {
 	for _, operation := range steps {
 		artifact := operation.Artifact
-		if operation.Type == "compose-exec" {
+		if operation.Action == "exec" {
 			artifact = operation.CommandInput
 		}
 		if artifact == "" {
@@ -116,12 +137,18 @@ func validateRestoreArtifacts(steps []step, artifacts string) error {
 		if err != nil {
 			return err
 		}
+		if operation.Action == "copy" {
+			if err := walkHostPath(filename, func(string, os.FileInfo) error { return nil }); err != nil {
+				return err
+			}
+			continue
+		}
 		info, err := os.Stat(filename)
 		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
 			return errors.New("recovery artifact is missing or empty")
 		}
-		if operation.Type == "compose-copy" {
-			if err := checkArchive(filename, false); err != nil {
+		if operation.Action == "compress" {
+			if err := checkArchive(filename, false, true); err != nil {
 				return err
 			}
 		}
@@ -132,7 +159,7 @@ func validateRestoreArtifacts(steps []step, artifacts string) error {
 func executeSteps(steps []step, project, artifacts, mode string) error {
 	for _, operation := range steps {
 		if err := executeStep(operation, project, artifacts, mode); err != nil {
-			return err
+			return fmt.Errorf("step %q: %w", operation.ID, err)
 		}
 	}
 	return nil
@@ -146,8 +173,8 @@ func executeStep(s step, project, artifacts, mode string) error {
 	serviceExec := func(args []string) []string {
 		return append([]string{"exec", "-T", s.Service}, args...)
 	}
-	switch s.Type {
-	case "compose-exec":
+	switch s.Action {
+	case "exec":
 		var input, output string
 		var err error
 		if s.CommandInput != "" {
@@ -162,19 +189,16 @@ func executeStep(s step, project, artifacts, mode string) error {
 				return err
 			}
 		}
+		if s.Context != "compose" {
+			return runHost(project, s.Command, input, output)
+		}
 		return runCompose(project, serviceExec(s.Command), input, output)
-	case "compose-control":
-		if mode != "restore" {
-			return errors.New("backup must not stop hosted services")
+	case "start", "stop":
+		if s.Context == "systemd" {
+			return runHost(project, []string{"systemctl", s.Action, "--", s.Service}, "", "")
 		}
-		if s.Action == "stop" {
-			return docker("stop", s.Service)
-		}
-		return docker("up", "-d", "--force-recreate", "--no-deps", s.Service)
-	case "compose-run":
-		if mode != "restore" {
-			return errors.New("temporary service runs are restricted to recovery")
-		}
+		return docker(s.Action, s.Service)
+	case "run":
 		args := append([]string{"run", "--rm", "--no-deps"}, s.Options...)
 		return docker(append(append(args, s.Service), s.Command...)...)
 	}
@@ -182,68 +206,29 @@ func executeStep(s step, project, artifacts, mode string) error {
 	if err != nil {
 		return err
 	}
-	container := s.Service + ":" + s.ContainerPath
-	switch s.Type {
-	case "compose-copy":
-		if mode == "capture" {
-			if err := runCompose(project, []string{"cp", container, "-"}, "", artifact); err != nil {
-				return err
-			}
-			return checkArchive(artifact, false)
-		}
-		directory, err := os.MkdirTemp("", "backup-volume-")
-		if err != nil {
-			return err
-		}
-		defer os.RemoveAll(directory)
-		contents := filepath.Join(directory, "contents.tar")
-		if err := runCompose(project, []string{"cp", container, "-"}, "", contents); err != nil {
-			return err
-		}
-		if err := checkArchive(contents, true); err != nil {
-			return err
-		}
-		return runCompose(project, []string{"cp", "-", container}, artifact, "")
-	case "compose-file", "compose-temp-file":
-		transfer := func() error {
-			if mode == "capture" {
-				return docker("cp", container, artifact)
-			}
-			return docker("cp", artifact, container)
-		}
-		if s.Type == "compose-file" {
-			return transfer()
-		}
-		err := func() error {
-			if mode == "capture" {
-				if err := docker(serviceExec(s.Command)...); err != nil {
-					return err
-				}
-			}
-			if err := transfer(); err != nil {
-				return err
-			}
-			if mode == "restore" {
-				return docker(serviceExec(s.Command)...)
-			}
-			return nil
-		}()
-		if cleanup := docker(serviceExec([]string{"rm", "-f", s.ContainerPath})...); cleanup != nil {
-			return cleanup
-		}
-		return err
-	case "project-file":
-		projectFile, err := safePath(project, s.Path, mode == "restore")
-		if err != nil {
-			return err
-		}
-		if mode == "capture" {
-			return copyProjectFile(projectFile, artifact, false)
-		}
-		return copyProjectFile(artifact, projectFile, s.Replace)
-	default:
-		return errors.New("unknown backup operation")
+	if s.Context == "compose" {
+		return transferCompose(s, project, artifact, mode)
 	}
+	path, err := safePath(project, s.Path, mode == "restore")
+	if err != nil {
+		return err
+	}
+	if s.Action == "compress" {
+		return transferCompressed(project, path, artifact, mode)
+	}
+	if mode == "capture" {
+		return copyHostPath(path, artifact)
+	}
+	if s.Replace {
+		info, err := os.Lstat(artifact)
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			return copyProjectFile(artifact, path, true)
+		}
+	}
+	return copyHostPath(artifact, path)
 }
 
 func copyProjectFile(source, target string, replace bool) error {

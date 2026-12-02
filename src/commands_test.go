@@ -1,6 +1,7 @@
 package safeguard
 
 import (
+	"archive/tar"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -99,8 +100,6 @@ func fakeRestic(mode string, args []string) error {
 			if ok && phase == "complete" {
 				identity = filter
 			}
-		} else {
-			identity = os.Getenv("TEST_LEGACY_IDENTITY")
 		}
 		if identity != "" {
 			return encoder.Encode([]any{map[string]any{
@@ -153,9 +152,14 @@ func fakeDockerOperations(command string) error {
 		return errors.New("test Docker failure")
 	}
 	switch command {
-	case "compose cp app:/data/. -":
+	case "compose stop app", "compose start app", "compose run --rm --no-deps app true":
+		return nil
+	case "compose cp app:/report -", "compose cp app:/data -", "compose cp app:/data/. -":
 		archive := os.Getenv("TEST_VOLUME")
-		if os.Getenv("TEST_MODE") == "restore" {
+		if command == "compose cp app:/report -" {
+			archive = os.Getenv("TEST_FILE")
+		}
+		if command == "compose cp app:/data/. -" && os.Getenv("TEST_MODE") == "restore" {
 			archive = os.Getenv("TEST_EMPTY")
 		}
 		raw, err := os.ReadFile(archive)
@@ -164,19 +168,25 @@ func fakeDockerOperations(command string) error {
 		}
 		_, err = os.Stdout.Write(raw)
 		return err
-	case "compose cp - app:/data/.":
-		sent, err := io.ReadAll(os.Stdin)
-		if err != nil {
-			return err
+	case "compose cp - app:/data", "compose cp - app:/":
+		reader := tar.NewReader(os.Stdin)
+		for {
+			entry, err := reader.Next()
+			if err != nil {
+				return fmt.Errorf("missing copied item: %w", err)
+			}
+			expected := "item"
+			if command == "compose cp - app:/" {
+				expected = "renamed"
+			}
+			if strings.TrimPrefix(entry.Name, "./") == expected {
+				content, err := io.ReadAll(reader)
+				if err != nil || string(content) != "xxxx" {
+					return errors.New("wrong archive sent to Docker")
+				}
+				return nil
+			}
 		}
-		want, err := os.ReadFile(os.Getenv("TEST_VOLUME"))
-		if err != nil {
-			return err
-		}
-		if !slices.Equal(sent, want) {
-			return errors.New("wrong archive sent to Docker")
-		}
-		return nil
 	case "compose exec -T app dump":
 		_, err := io.WriteString(os.Stdout, "dump")
 		return err

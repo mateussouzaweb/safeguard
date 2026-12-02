@@ -72,7 +72,7 @@ func serviceNames(definitions ...definition) []string {
 	names := map[string]bool{}
 	for _, definition := range definitions {
 		for _, step := range definition.Steps {
-			if step.Service != "" {
+			if step.Context == "compose" {
 				names[step.Service] = true
 			}
 		}
