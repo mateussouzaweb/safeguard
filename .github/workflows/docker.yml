@@ -111,6 +111,7 @@ jobs:
           context: .
           file: Dockerfile
           platforms: linux/amd64,linux/arm64
+          build-args: SAFEGUARD_VERSION=${{ inputs.version }}
           tags: ${{ needs.generate-metadata.outputs.tags }}
           labels: ${{ needs.generate-metadata.outputs.labels }}
           push: true

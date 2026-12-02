@@ -20,6 +20,8 @@ Artifact and project paths must be relative and cannot contain `..`. Commands ar
 
 ## Run manually
 
+Use `safeguard --help` to see the available commands and `safeguard --version` to print the build version. Local builds report `dev` by default.
+
 Create a protected file containing the restic password, and keep an independently recoverable copy. Set the variables below to match the host. `project_root` must contain both the source project and any recovery destination; mount it at the same absolute path inside the container so Docker Compose can resolve bind mounts.
 
 ```bash

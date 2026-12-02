@@ -8,8 +8,9 @@ COPY src/ ./src/
 
 ARG TARGETOS
 ARG TARGETARCH
+ARG SAFEGUARD_VERSION=dev
 RUN CGO_ENABLED=0 GOOS="${TARGETOS:-linux}" GOARCH="${TARGETARCH:-$(go env GOARCH)}" \
-    go build -buildvcs=false -trimpath -o /out/safeguard ./cmd/safeguard
+    go build -buildvcs=false -trimpath -ldflags "-X main.version=$SAFEGUARD_VERSION" -o /out/safeguard ./cmd/safeguard
 
 FROM alpine:3.22
 

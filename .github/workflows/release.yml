@@ -100,6 +100,8 @@ jobs:
 
       - id: build-binaries
         name: Build binaries
+        env:
+          SAFEGUARD_VERSION: ${{ needs.extract-information.outputs.version }}
         run: go run build.go
 
       - id: list-generated-binaries
