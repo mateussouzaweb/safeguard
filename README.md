@@ -7,7 +7,7 @@ Safeguard perform consistent backup and recovery steps from YAML files.
 - It uses Restic under the hood for service-owned backups and recovery.
 - It keeps an encrypted Restic repository under each service's `backup/repository/` directory.
 
-Install Safeguard and Restic to run directly on Linux. Install Docker Engine and Docker Compose. The Safeguard container image bundles Restic and the Docker and Compose clients.
+For native Linux usage, install Safeguard and Restic. Steps with `context: compose` also require Docker Engine and the Compose plugin. To run Safeguard itself in Docker, use the [container image](#docker-usage), which includes Restic and the Docker and Compose clients.
 
 ## Usage
 
@@ -65,7 +65,7 @@ Set `settings.password` or supply the password as the first line of stdin.
 
 Omit `--destination` to restore into the project directory. In-place recovery can overwrite files or change live services, and an interrupted restore can leave partial changes. For a separate Compose destination, use an isolated project with matching images. Confirm recovery and each step at the terminal.
 
-If using the Docker image, mount the project and destination and set the container working directory to the project. Mount the Docker socket for Compose and use `-it` for recovery.
+For containerized usage, see [Docker](#docker).
 
 ## Specifications
 
@@ -99,7 +99,7 @@ Keep a separate copy of `backup/`, including `backup/safeguard.json`.
 
 ## Scheduling
 
-Systemd is the recommended scheduler for Safeguard backups. The service and timer below run a daily backup. Replace the example user and paths, and give that user access to the project, password file, and any services in the backup definition.
+Systemd is the recommended scheduler for Safeguard backups. Set `settings.password` in each project's `backup.yml` for automation. The service and timer below run a daily backup. Use an account with access to the project and any services in the backup definition.
 
 Save as `/etc/systemd/system/safeguard-backup.service`:
 
@@ -111,7 +111,6 @@ Description=Safeguard project backup
 Type=oneshot
 User=ubuntu
 ExecStart=/usr/local/bin/safeguard backup --project /path/to/project
-StandardInput=file:/secure/location/safeguard-password
 ```
 
 Save as `/etc/systemd/system/safeguard-backup.timer`:
@@ -143,10 +142,53 @@ As an alternative, add this entry to the backup user's crontab:
 
 ```cron
 # Back up the project daily at 02:00.
-0 2 * * * /usr/local/bin/safeguard backup --project /path/to/project < /secure/location/safeguard-password
+0 2 * * * /usr/local/bin/safeguard backup --project /path/to/project
 ```
 
-Ensure Restic is on the job's `PATH`. If `settings.password` is set in `backup.yml`, omit the `StandardInput` line or the cron input redirection.
+Ensure Restic is on the job's `PATH`.
+
+## Docker Usage
+
+Use the `compose.yml` below to run Safeguard for projects under a shared parent directory. Keep each project's configuration and backup repository in its own directory.
+
+```yaml
+services:
+  safeguard:
+    image: ghcr.io/mateussouzaweb/safeguard:latest
+    init: true
+    entrypoint: ["/bin/sleep", "infinity"]
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /srv/projects:/srv/projects
+```
+
+```bash
+# Start the Safeguard container
+cd /path/to/safeguard
+docker compose up -d
+
+# Back up each project
+docker compose exec safeguard backup --project /srv/projects/app-one
+docker compose exec safeguard backup --project /srv/projects/app-two
+
+# List snapshots and restore one into the first project
+docker compose exec safeguard list --project /srv/projects/app-one
+docker compose exec safeguard restore --project /srv/projects/app-one --snapshot "$SNAPSHOT_ID"
+```
+
+Add a bind mount and pass `--destination` to restore into a separate directory.
+
+Reuse the [systemd timer](#scheduling) and update the service as shown below. Set `WorkingDirectory` to the directory containing `compose.yml`.
+
+```ini
+WorkingDirectory=/path/to/compose-directory
+ExecStartPre=/usr/bin/docker compose up -d safeguard
+ExecStart=/usr/bin/docker compose exec -T safeguard backup --project /srv/projects/app-one
+ExecStart=/usr/bin/docker compose exec -T safeguard backup --project /srv/projects/app-two
+```
+
+Cron can also run the non-interactive `exec -T` commands while the container is running.
 
 ## Development
 

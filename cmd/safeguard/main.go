@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"syscall"
 
 	safeguard "github.com/mateussouzaweb/safeguard/src"
@@ -45,7 +46,16 @@ func run(args []string, output io.Writer) error {
 
 func main() {
 	syscall.Umask(0o077)
-	if err := run(os.Args[1:], os.Stdout); err != nil {
+	args := os.Args[1:]
+
+	// Docker Compose exec bypasses the image entrypoint. The command symlinks
+	// invoke this binary as backup, list, or restore.
+	switch command := filepath.Base(os.Args[0]); command {
+	case "backup", "list", "restore":
+		args = append([]string{command}, args...)
+	}
+
+	if err := run(args, os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

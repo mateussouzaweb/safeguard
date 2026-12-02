@@ -17,4 +17,8 @@ FROM alpine:3.22
 RUN apk add --no-cache ca-certificates docker-cli docker-cli-compose restic
 COPY --from=build /out/safeguard /usr/local/bin/safeguard
 
+RUN ln -s safeguard /usr/local/bin/backup \
+    && ln -s safeguard /usr/local/bin/list \
+    && ln -s safeguard /usr/local/bin/restore
+
 ENTRYPOINT ["/usr/local/bin/safeguard"]
