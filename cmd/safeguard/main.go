@@ -6,11 +6,11 @@ import (
 	"os"
 	"syscall"
 
-	"github.com/mateussouzaweb/safeguard/src"
+	safeguard "github.com/mateussouzaweb/safeguard/src"
 )
 
 // Set by the release build using the Go linker.
-var version = "dev"
+var version = "1.0.0"
 
 const usage = `Usage:
   safeguard create <project>

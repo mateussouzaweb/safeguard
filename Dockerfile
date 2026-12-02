@@ -8,7 +8,7 @@ COPY src/ ./src/
 
 ARG TARGETOS
 ARG TARGETARCH
-ARG SAFEGUARD_VERSION=dev
+ARG SAFEGUARD_VERSION=1.0.0
 RUN CGO_ENABLED=0 GOOS="${TARGETOS:-linux}" GOARCH="${TARGETARCH:-$(go env GOARCH)}" \
     go build -buildvcs=false -trimpath -ldflags "-X main.version=$SAFEGUARD_VERSION" -o /out/safeguard ./cmd/safeguard
 
