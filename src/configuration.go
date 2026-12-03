@@ -16,7 +16,7 @@ import (
 type retentionPolicy string
 
 const (
-	retainAll         retentionPolicy = "none"
+	retainAll         retentionPolicy = "all"
 	retainLastThree   retentionPolicy = "last-three"
 	retainDailyWeekly retentionPolicy = "daily-weekly"
 )

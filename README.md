@@ -94,7 +94,7 @@ Set `settings.retention` in `backup.yml`.
 
 | Policy | Snapshots kept |
 | --- | --- |
-| `none` | All snapshots (default). |
+| `all` | All snapshots (default). |
 | `last-three` | The three most recent snapshots. |
 | `daily-weekly` | The latest snapshot per day for seven days and per week for four weeks with backups. |
 
