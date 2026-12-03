@@ -1,0 +1,75 @@
+# Reference only. This example demonstrates every supported restore action.
+version: 1
+limitations:
+  - Restores only the files listed below and does not remove unrelated files.
+steps:
+  - id: stop-host-app
+    context: systemd
+    action: stop
+    service: example-app.service
+
+  - id: restore-host-state
+    context: host
+    action: exec
+    command: [sh, -c, "cat > state.txt"]
+    input: host-state.txt
+
+  - id: restore-host-config
+    context: host
+    action: copy
+    path: app.conf
+    artifact: host-app.conf
+    direction: restore
+    replace: true
+
+  - id: restore-host-uploads
+    context: host
+    action: compress
+    path: uploads
+    artifact: host-uploads.tar.gz
+    direction: restore
+
+  - id: start-host-app
+    context: systemd
+    action: start
+    service: example-app.service
+
+  - id: check-compose-image
+    context: compose
+    action: run
+    service: app
+    options: ["-T"]
+    command: [sh, -c, "command -v cat"]
+
+  - id: stop-compose-app
+    context: compose
+    action: stop
+    service: app
+
+  - id: restore-compose-config
+    context: compose
+    action: copy
+    service: app
+    path: /data/app.conf
+    artifact: compose-app.conf
+    direction: restore
+
+  - id: restore-compose-uploads
+    context: compose
+    action: compress
+    service: app
+    path: /data/uploads
+    artifact: compose-uploads.tar.gz
+    direction: restore
+
+  - id: start-compose-app
+    context: compose
+    action: start
+    service: app
+
+  - id: restore-compose-state
+    context: compose
+    action: exec
+    service: app
+    command: [sh, -c, "cat > /data/state.txt"]
+    input: compose-state.txt
