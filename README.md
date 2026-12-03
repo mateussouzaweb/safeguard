@@ -74,7 +74,7 @@ For containerized usage, see [Docker](#docker).
 
 ### Configuration
 
-Both YAML files use `version: 1`. Set `namespace`, `password`, and `retention` under `settings` in `backup.yml`. Keep the contents of `recovery.yml` consistent with the snapshot you restore.
+Both YAML files use `version: 1`. Set the required `namespace` and `retention` values under `settings` in `backup.yml`. Set `password` there or provide it via stdin. Keep the contents of `recovery.yml` consistent with the snapshot you restore.
 
 ### Actions
 
@@ -94,11 +94,11 @@ Set `settings.retention` in `backup.yml`.
 
 | Policy | Snapshots kept |
 | --- | --- |
-| `all` | All snapshots (default). |
+| `all` | All snapshots. |
 | `last-three` | The three most recent snapshots. |
 | `daily-weekly` | The latest snapshot per day for seven days and per week for four weeks with backups. |
 
-Keep a separate copy of `backup/`, including `backup/safeguard.json`.
+Keep a separate copy of `backup/`, including `backup/safeguard.json`, which records the namespace and the stable identity used to find snapshots.
 
 ## Scheduling
 

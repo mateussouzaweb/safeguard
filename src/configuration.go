@@ -2,7 +2,6 @@ package safeguard
 
 import (
 	"bufio"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,8 +25,8 @@ func (policy retentionPolicy) valid() bool {
 }
 
 type repositorySettings struct {
-	Identity  string          `json:"identity"`
-	Retention retentionPolicy `json:"retention"`
+	Identity  string `json:"identity"`
+	Namespace string `json:"namespace"`
 }
 
 var repositoryIdentityPattern = regexp.MustCompile(`^([a-zA-Z0-9_.-]+:[a-zA-Z0-9_.-]+|safeguard-[A-Z2-7]{26,})$`)
@@ -70,8 +69,18 @@ func loadSettings(backup, participant, namespace string, repo repository, creati
 	raw, err := os.ReadFile(filename)
 	if err == nil {
 		var settings repositorySettings
-		if json.Unmarshal(raw, &settings) != nil || !repositoryIdentityPattern.MatchString(settings.Identity) || !settings.Retention.valid() {
+		if json.Unmarshal(raw, &settings) != nil || !repositoryIdentityPattern.MatchString(settings.Identity) {
 			return repositorySettings{}, errors.New("invalid backup/safeguard.json")
+		}
+		if settings.Namespace != "" && settings.Namespace != namespace {
+			return repositorySettings{}, errors.New("settings.namespace does not match backup/safeguard.json")
+		}
+		if settings.Namespace == "" {
+			if previous, _, namespaced := strings.Cut(settings.Identity, ":"); namespaced && previous != namespace {
+				return repositorySettings{}, errors.New("settings.namespace does not match the saved repository identity")
+			}
+			settings.Namespace = namespace
+			return settings, writeSettings(filename, settings)
 		}
 		return settings, nil
 	}
@@ -89,15 +98,10 @@ func loadSettings(backup, participant, namespace string, repo repository, creati
 	if !errors.Is(err, os.ErrNotExist) {
 		return repositorySettings{}, err
 	}
-	settings := repositorySettings{Retention: retainAll}
-	if namespace == "" {
-		settings.Identity = "safeguard-" + rand.Text()
-	} else {
-		if !participantPattern.MatchString(participant) {
-			return repositorySettings{}, errors.New("project directory name is invalid for a configured namespace")
-		}
-		settings.Identity = namespace + ":" + participant
+	if !participantPattern.MatchString(participant) {
+		return repositorySettings{}, errors.New("project directory name is invalid for a configured namespace")
 	}
+	settings := repositorySettings{Identity: namespace + ":" + participant, Namespace: namespace}
 	return settings, writeSettings(filename, settings)
 }
 

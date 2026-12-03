@@ -50,9 +50,9 @@ func newRunnerFixture(t *testing.T) runnerFixture {
 
 func (f runnerFixture) definitions(t *testing.T, capture, restore string) {
 	t.Helper()
-	header := "version: 1\nlimitations: []\nsteps:\n  - "
-	writeTestFile(t, filepath.Join(f.project, "backup.yml"), header+capture+"\n")
-	writeTestFile(t, filepath.Join(f.project, "recovery.yml"), header+restore+"\n")
+	steps := "limitations: []\nsteps:\n  - "
+	writeTestFile(t, filepath.Join(f.project, "backup.yml"), "version: 1\nsettings:\n  namespace: example\n  retention: all\n"+steps+capture+"\n")
+	writeTestFile(t, filepath.Join(f.project, "recovery.yml"), "version: 1\n"+steps+restore+"\n")
 }
 
 func (f runnerFixture) run(output *bytes.Buffer, action string, args ...string) error {
@@ -285,6 +285,8 @@ func TestRunnerRecoveryValidation(t *testing.T) {
 
 func TestRunnerLock(t *testing.T) {
 	f := newRunnerFixture(t)
+	f.definitions(t, "{id: data, action: copy, path: data, artifact: data, direction: capture}",
+		"{id: data, action: copy, path: data, artifact: data, direction: restore}")
 	backup := testDir(t, f.project, "backup")
 	lock, err := os.Create(filepath.Join(backup, ".runner-lock"))
 	if err != nil {
@@ -316,6 +318,18 @@ func TestExistingRepositoryRequiresSettings(t *testing.T) {
 		mustFailWith(t, f.run(&output, action), "existing repository requires backup/safeguard.json")
 		mustNotExist(t, filepath.Join(backup, "safeguard.json"))
 	}
+}
+
+func TestRunnerRequiresNamespaceAndRetention(t *testing.T) {
+	f := newRunnerFixture(t)
+	const steps = "limitations: []\nsteps:\n  - {id: data, action: copy, path: data, artifact: data, direction: capture}\n"
+	var output bytes.Buffer
+	backup := filepath.Join(f.project, "backup.yml")
+	writeTestFile(t, backup, "version: 1\nsettings:\n  retention: all\n"+steps)
+	mustFailWith(t, f.run(&output, "backup"), "settings.namespace is required")
+	writeTestFile(t, backup, "version: 1\nsettings:\n  namespace: example\n"+steps)
+	mustFailWith(t, f.run(&output, "backup"), "settings.retention is required")
+	mustNotExist(t, filepath.Join(f.project, "backup", "safeguard.json"))
 }
 
 func TestRunnerBackupSettings(t *testing.T) {
@@ -351,11 +365,14 @@ steps:
 		t.Fatalf("configured retention was not applied: %q, %v", raw, err)
 	}
 	config, err := os.ReadFile(filepath.Join(f.project, "backup", "safeguard.json"))
-	if err != nil || strings.Contains(string(config), "fixture secret") {
-		t.Fatalf("repository settings could not be read or contained the password: %v", err)
+	if err != nil || strings.TrimSpace(string(config)) != `{"identity":"example:app","namespace":"example"}` {
+		t.Fatalf("unexpected repository settings %q: %v", config, err)
 	}
 	t.Setenv("TEST_EXPECT_PASSWORD", "stdin secret")
 	const backupWithoutPassword = `version: 1
+settings:
+  namespace: example
+  retention: all
 limitations: []
 steps:
   - {id: data, action: copy, path: data, artifact: data, direction: capture}

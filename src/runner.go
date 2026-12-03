@@ -161,13 +161,16 @@ func runWithInput(args []string, input io.Reader, output, prompts io.Writer, con
 		return errors.New("backup operation failed or is already running")
 	}
 	backupDefinition, _, err := readDefinition(source, "backup.yml")
-	if err != nil && (action == "backup" || !errors.Is(err, os.ErrNotExist)) {
+	if err != nil {
 		return err
 	}
-	var config backupSettings
-	if backupDefinition.Settings != nil {
-		config = *backupDefinition.Settings
+	if backupDefinition.Settings == nil || backupDefinition.Settings.Namespace == "" {
+		return errors.New("settings.namespace is required in backup.yml")
 	}
+	if backupDefinition.Settings.Retention == "" {
+		return errors.New("settings.retention is required in backup.yml")
+	}
+	config := *backupDefinition.Settings
 	repo := repository{directory: filepath.Join(backup, "repository")}
 	if action != "backup" {
 		if _, err := os.Stat(filepath.Join(repo.directory, "config")); errors.Is(err, os.ErrNotExist) {
@@ -190,13 +193,9 @@ func runWithInput(args []string, input io.Reader, output, prompts io.Writer, con
 		return err
 	}
 	repo.identity = settings.Identity
-	policy := config.Retention
-	if policy == "" {
-		policy = settings.Retention
-	}
 	switch action {
 	case "backup":
-		return capture(source, backupDefinition, repo, policy, output)
+		return capture(source, backupDefinition, repo, config.Retention, output)
 	case "list":
 		entries, err := repo.inventory("complete")
 		if err != nil {
