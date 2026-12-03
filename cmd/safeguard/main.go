@@ -16,6 +16,7 @@ var version = "development"
 const usage = `Usage:
   safeguard backup [--project <path>]
   safeguard list [--project <path>]
+  safeguard inspect [--project <path>] --snapshot <snapshot-id>
   safeguard restore [--project <path>] --snapshot <snapshot-id> [--destination <path>]
   safeguard -h | --help
   safeguard -v | --version
@@ -25,6 +26,7 @@ The project defaults to the current directory.
 Commands:
   backup   Capture and verify a backup snapshot.
   list     Print completed snapshots as JSON.
+  inspect  Show snapshot metadata, restore statistics, and files.
   restore  Restore a snapshot. The destination defaults to the project directory.
 `
 

@@ -57,6 +57,9 @@ safeguard backup
 # List completed snapshots and their IDs
 safeguard list
 
+# Show metadata, restore statistics, and files for a completed snapshot
+safeguard inspect --snapshot "$SNAPSHOT_ID"
+
 # Restore the selected snapshot into a separate directory
 safeguard restore --snapshot "$SNAPSHOT_ID" --destination /path/to/recovery-project
 ```

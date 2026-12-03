@@ -102,9 +102,17 @@ func fakeRestic(mode string, args []string) error {
 			}
 		}
 		if identity != "" {
-			return encoder.Encode([]any{map[string]any{
-				"id": id, "time": "2026-01-01", "tags": []string{identity, "complete"},
-			}})
+			records := []any{map[string]any{
+				"id": id, "time": "2026-01-01T00:00:00Z", "tags": []string{identity, "complete"},
+				"hostname": "backup-host", "paths": []string{"."},
+				"summary": map[string]int{"total_files_processed": 2, "total_bytes_processed": 1024},
+			}}
+			if olderID := os.Getenv("TEST_OLDER_SNAPSHOT_ID"); olderID != "" {
+				records = append([]any{map[string]any{
+					"id": olderID, "time": "2026-01-01T01:00:00+02:00", "tags": []string{identity, "complete"},
+				}}, records...)
+			}
+			return encoder.Encode(records)
 		}
 	case "backup":
 		if mode == "runner" {
@@ -116,6 +124,13 @@ func fakeRestic(mode string, args []string) error {
 	case "restore":
 		if len(args) == 8 && args[5] == id && args[6] == "--target" && mode == "runner" {
 			return os.CopyFS(args[7], os.DirFS(snapshot))
+		}
+	case "cat", "ls", "stats":
+		command := strings.Join(args[4:], " ")
+		switch command {
+		case "cat snapshot " + id, "ls --long " + id, "stats --mode restore-size " + id:
+			_, err := fmt.Fprintln(os.Stdout, command)
+			return err
 		}
 	case "check":
 		if os.Getenv("RESTIC_TEST_FAIL") == "yes" {

@@ -12,13 +12,23 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 type repository struct{ directory, passwordFile, identity string }
 
 type snapshotEntry struct {
-	ID   string `json:"id"`
-	Time string `json:"time"`
+	ID       string           `json:"id"`
+	Time     *time.Time       `json:"time"`
+	Hostname string           `json:"hostname,omitempty"`
+	Paths    []string         `json:"paths,omitempty"`
+	Tags     []string         `json:"tags,omitempty"`
+	Summary  *snapshotSummary `json:"summary,omitempty"`
+}
+
+type snapshotSummary struct {
+	TotalFiles *uint64 `json:"total_files_processed,omitempty"`
+	TotalBytes *uint64 `json:"total_bytes_processed,omitempty"`
 }
 
 var fullSnapshotID = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -62,18 +72,12 @@ func (repo repository) initialize() error {
 	return repo.run("", nil, "init")
 }
 
-type snapshotRecord struct {
-	ID   string
-	Time *string
-	Tags []string
-}
-
-func (repo repository) snapshotRecords(args ...string) ([]snapshotRecord, error) {
+func (repo repository) snapshotRecords(args ...string) ([]snapshotEntry, error) {
 	var output bytes.Buffer
 	if err := repo.run("", &output, append([]string{"snapshots", "--json"}, args...)...); err != nil {
 		return nil, err
 	}
-	var records []snapshotRecord
+	var records []snapshotEntry
 	if err := json.Unmarshal(output.Bytes(), &records); err != nil || records == nil {
 		return nil, errors.New("invalid snapshot inventory")
 	}
@@ -91,11 +95,7 @@ func (repo repository) inventory(tag string) ([]snapshotEntry, error) {
 			!slices.Contains(record.Tags, tag) || (tag == "complete" && record.Time == nil) {
 			return nil, fmt.Errorf("invalid %s snapshot inventory", tag)
 		}
-		entry := snapshotEntry{ID: record.ID}
-		if record.Time != nil {
-			entry.Time = *record.Time
-		}
-		result = append(result, entry)
+		result = append(result, record)
 	}
 	return result, nil
 }
@@ -164,7 +164,7 @@ func (repo repository) capture(source string, policy retentionPolicy) error {
 	return repo.run("", nil, append(args, "--prune")...)
 }
 
-func (repo repository) restore(id, destination string) error {
+func (repo repository) requireCompleteSnapshot(id string) error {
 	const invalid = "snapshot does not belong to this participant"
 	if !fullSnapshotID.MatchString(id) {
 		return errors.New(invalid)
@@ -175,6 +175,41 @@ func (repo repository) restore(id, destination string) error {
 	}
 	if !slices.ContainsFunc(entries, func(entry snapshotEntry) bool { return entry.ID == id }) {
 		return errors.New(invalid)
+	}
+	return nil
+}
+
+func (repo repository) inspect(id string, output io.Writer) error {
+	if err := repo.requireCompleteSnapshot(id); err != nil {
+		return err
+	}
+	sections := []struct {
+		heading string
+		args    []string
+	}{
+		{"Snapshot metadata", []string{"cat", "snapshot", id}},
+		{"Restore statistics", []string{"stats", "--mode", "restore-size", id}},
+		{"Files and directories", []string{"ls", "--long", id}},
+	}
+	for i, section := range sections {
+		if i > 0 {
+			if _, err := fmt.Fprintln(output); err != nil {
+				return err
+			}
+		}
+		if _, err := fmt.Fprintln(output, section.heading); err != nil {
+			return err
+		}
+		if err := repo.run("", output, section.args...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (repo repository) restore(id, destination string) error {
+	if err := repo.requireCompleteSnapshot(id); err != nil {
+		return err
 	}
 	if err := repo.run("", nil, "check", "--read-data"); err != nil {
 		return err

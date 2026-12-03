@@ -19,6 +19,7 @@ COPY --from=build /out/safeguard /usr/local/bin/safeguard
 
 RUN ln -s safeguard /usr/local/bin/backup \
     && ln -s safeguard /usr/local/bin/list \
-    && ln -s safeguard /usr/local/bin/restore
+    && ln -s safeguard /usr/local/bin/inspect \
+    && ln -s safeguard /usr/local/bin/restore 
 
 ENTRYPOINT ["/usr/local/bin/safeguard"]

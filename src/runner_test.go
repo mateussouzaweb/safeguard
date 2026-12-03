@@ -87,11 +87,22 @@ func TestRunnerHostFileWithoutDocker(t *testing.T) {
 	}
 	checkStepLogs(t, output.String(), "backup", "data", "started", "completed")
 	output.Reset()
+	olderID := strings.Repeat("0", 64)
+	t.Setenv("TEST_OLDER_SNAPSHOT_ID", olderID)
 	if err := f.run(&output, "list"); err != nil {
 		t.Fatal(err)
 	}
-	if !json.Valid(output.Bytes()) || !strings.Contains(output.String(), f.id) {
-		t.Fatalf("missing snapshot ID in %q", output.String())
+	var entries []snapshotEntry
+	if err := json.Unmarshal(output.Bytes(), &entries); err != nil || len(entries) != 2 {
+		t.Fatalf("expected two snapshots in %q: %v", output.String(), err)
+	}
+	if entries[0].ID != f.id || entries[1].ID != olderID {
+		t.Fatalf("expected newest snapshot first in %s", output.String())
+	}
+	entry := entries[0]
+	if entry.Hostname != "backup-host" || entry.Summary == nil ||
+		entry.Summary.TotalBytes == nil || *entry.Summary.TotalBytes != 1024 {
+		t.Fatalf("missing snapshot metadata in %s", output.String())
 	}
 	recovered := filepath.Join(f.destination, "recovered.txt")
 	nested := testDir(t, f.project, "nested")
@@ -104,6 +115,33 @@ func TestRunnerHostFileWithoutDocker(t *testing.T) {
 	checkStepLogs(t, output.String(), "restore", "data", "started", "completed")
 	if raw, err := os.ReadFile(recovered); err != nil || string(raw) != "service data" {
 		t.Fatalf("restored %q: %v", raw, err)
+	}
+}
+
+func TestRunnerSnapshotInspection(t *testing.T) {
+	f := newRunnerFixture(t)
+	f.definitions(t, "{id: data, action: copy, path: data, artifact: data, direction: capture}",
+		"{id: data, action: copy, path: data, artifact: data, direction: restore}")
+	writeTestFile(t, filepath.Join(f.project, "data"), "fixture")
+	var output bytes.Buffer
+	if err := f.run(&output, "backup"); err != nil {
+		t.Fatal(err)
+	}
+	output.Reset()
+	if err := f.run(&output, "inspect", "--snapshot", f.id); err != nil {
+		t.Fatal(err)
+	}
+	want := "Snapshot metadata\ncat snapshot " + f.id +
+		"\n\nRestore statistics\nstats --mode restore-size " + f.id +
+		"\n\nFiles and directories\nls --long " + f.id + "\n"
+	if output.String() != want {
+		t.Fatalf("output = %q, want %q", output.String(), want)
+	}
+	output.Reset()
+	mustFailWith(t, f.run(&output, "inspect"), "--snapshot <snapshot-id>")
+	mustFailWith(t, f.run(&output, "inspect", "--snapshot", strings.Repeat("0", 64)), "snapshot does not belong")
+	if output.Len() != 0 {
+		t.Fatalf("unexpected output for rejected snapshot: %q", output.String())
 	}
 }
 

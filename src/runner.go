@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 )
@@ -102,8 +103,9 @@ func confirmRecovery(input *bufio.Reader, output io.Writer, prompt string) error
 }
 
 func runWithInput(args []string, input io.Reader, output, prompts io.Writer, confirm func(string) error) error {
+	const expectedCommand = "expected backup, list, inspect, or restore"
 	if len(args) == 0 {
-		return errors.New("expected backup, list, or restore")
+		return errors.New(expectedCommand)
 	}
 	action := args[0]
 	syntax := action + " [--project <path>]"
@@ -113,9 +115,14 @@ func runWithInput(args []string, input io.Reader, output, prompts io.Writer, con
 	var snapshot, destination string
 	switch action {
 	case "backup", "list":
-	case "restore":
-		syntax += " --snapshot <snapshot-id> [--destination <path>]"
+	case "inspect", "restore":
+		syntax += " --snapshot <snapshot-id>"
 		flags.StringVar(&snapshot, "snapshot", "", "snapshot ID")
+	default:
+		return errors.New(expectedCommand)
+	}
+	if action == "restore" {
+		syntax += " [--destination <path>]"
 		flags.Func("destination", "recovery destination", func(value string) error {
 			if value == "" {
 				return errors.New("destination path must not be empty")
@@ -123,13 +130,11 @@ func runWithInput(args []string, input io.Reader, output, prompts io.Writer, con
 			destination = value
 			return nil
 		})
-	default:
-		return errors.New("expected backup, list, or restore")
 	}
 	if err := flags.Parse(args[1:]); err != nil {
 		return fmt.Errorf("%s: %w", syntax, err)
 	}
-	if flags.NArg() != 0 || *project == "" || (action == "restore" && snapshot == "") {
+	if flags.NArg() != 0 || *project == "" || (flags.Lookup("snapshot") != nil && snapshot == "") {
 		return errors.New("expected " + syntax)
 	}
 	if destination == "" {
@@ -197,7 +202,12 @@ func runWithInput(args []string, input io.Reader, output, prompts io.Writer, con
 		if err != nil {
 			return err
 		}
+		slices.SortStableFunc(entries, func(a, b snapshotEntry) int {
+			return b.Time.Compare(*a.Time)
+		})
 		return json.NewEncoder(output).Encode(entries)
+	case "inspect":
+		return repo.inspect(snapshot, output)
 	default:
 		return restore(source, snapshot, destination, repo, output, confirm)
 	}
