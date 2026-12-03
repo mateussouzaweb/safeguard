@@ -3,11 +3,13 @@ package safeguard
 import (
 	"bufio"
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 func writeTestFile(t *testing.T, filename, data string) {
@@ -82,21 +84,51 @@ func TestRunnerHostFileWithoutDocker(t *testing.T) {
 	if err := f.run(&output, "backup"); err != nil {
 		t.Fatal(err)
 	}
+	checkStepLogs(t, output.String(), "backup", "data", "started", "completed")
+	output.Reset()
 	if err := f.run(&output, "list"); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(output.String(), f.id) {
+	if !json.Valid(output.Bytes()) || !strings.Contains(output.String(), f.id) {
 		t.Fatalf("missing snapshot ID in %q", output.String())
 	}
 	recovered := filepath.Join(f.destination, "recovered.txt")
 	nested := testDir(t, f.project, "nested")
 	mustFailWith(t, f.run(&output, "restore", "--snapshot", f.id, "--destination", nested), "recovery destination overlaps source")
 	mustNotExist(t, recovered)
+	output.Reset()
 	if err := f.run(&output, "restore", "--snapshot", f.id, "--destination", f.destination); err != nil {
 		t.Fatal(err)
 	}
+	checkStepLogs(t, output.String(), "restore", "data", "started", "completed")
 	if raw, err := os.ReadFile(recovered); err != nil || string(raw) != "service data" {
 		t.Fatalf("restored %q: %v", raw, err)
+	}
+}
+
+func TestRunnerLogsFailedBackupStep(t *testing.T) {
+	f := newRunnerFixture(t)
+	f.definitions(t, "{id: missing, action: copy, path: missing.txt, artifact: data, direction: capture}",
+		"{id: data, action: copy, path: recovered.txt, artifact: data, direction: restore}")
+	var output bytes.Buffer
+	mustFailWith(t, f.run(&output, "backup"), `step "missing"`)
+	checkStepLogs(t, output.String(), "backup", "missing", "started", "failed")
+}
+
+func checkStepLogs(t *testing.T, output, job, id string, statuses ...string) {
+	t.Helper()
+	lines := strings.Split(strings.TrimSuffix(output, "\n"), "\n")
+	if len(lines) != len(statuses) {
+		t.Fatalf("unexpected step logs: %q", output)
+	}
+	for i, line := range lines {
+		timestamp, message, _ := strings.Cut(line, " ")
+		if _, err := time.Parse(time.RFC3339, timestamp); err != nil {
+			t.Errorf("invalid log timestamp: %v", err)
+		}
+		if want := "[" + job + "] - step " + statuses[i] + ": " + id; message != want {
+			t.Errorf("log message = %q, want %q", message, want)
+		}
 	}
 }
 
@@ -170,6 +202,9 @@ func TestRecoveryRequiresConfirmation(t *testing.T) {
 		t.Fatalf("approved step did not restore first.txt: %q, %v", raw, err)
 	}
 	mustNotExist(t, second)
+	if strings.Contains(output.String(), "[restore] - step started: second") {
+		t.Errorf("declined step appears in execution logs: %s", &output)
+	}
 	for _, expected := range []string{f.id, f.destination, `"first" (host copy)`, `"second" (host copy)`} {
 		if !strings.Contains(output.String(), expected) {
 			t.Errorf("missing %q in confirmation prompts: %s", expected, &output)

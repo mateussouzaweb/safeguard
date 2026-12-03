@@ -191,7 +191,7 @@ func runWithInput(args []string, input io.Reader, output io.Writer, confirm func
 	}
 	switch action {
 	case "backup":
-		return capture(source, backupDefinition, repo, policy)
+		return capture(source, backupDefinition, repo, policy, output)
 	case "list":
 		entries, err := repo.inventory("complete")
 		if err != nil {
@@ -199,11 +199,11 @@ func runWithInput(args []string, input io.Reader, output io.Writer, confirm func
 		}
 		return json.NewEncoder(output).Encode(entries)
 	default:
-		return restore(source, snapshot, destination, repo, confirm)
+		return restore(source, snapshot, destination, repo, output, confirm)
 	}
 }
 
-func capture(source string, backup definition, repo repository, policy retentionPolicy) error {
+func capture(source string, backup definition, repo repository, policy retentionPolicy, output io.Writer) error {
 	recovery, hash, err := readRecoveryDefinition(source)
 	if err != nil {
 		return err
@@ -234,7 +234,7 @@ func capture(source string, backup definition, repo repository, policy retention
 		return err
 	}
 	defer os.RemoveAll(temporary)
-	if err := executeSteps(backup.Steps, source, temporary, "capture"); err != nil {
+	if err := executeSteps(backup.Steps, source, temporary, "capture", output, nil); err != nil {
 		return err
 	}
 	var daemon string
@@ -270,7 +270,7 @@ func matchImages(services []string, current, expected map[string]string) bool {
 	return true
 }
 
-func restore(source, id, destinationPath string, repo repository, confirm func(string) error) error {
+func restore(source, id, destinationPath string, repo repository, output io.Writer, confirm func(string) error) error {
 	destination, err := realPath(destinationPath)
 	if err != nil {
 		return err
@@ -351,13 +351,5 @@ func restore(source, id, destinationPath string, repo repository, confirm func(s
 			return err
 		}
 	}
-	for _, operation := range definition.Steps {
-		if err := confirm(fmt.Sprintf("Run recovery step %q (%s %s)?", operation.ID, operation.Context, operation.Action)); err != nil {
-			return fmt.Errorf("step %q: %w", operation.ID, err)
-		}
-		if err := executeStep(operation, destination, temporary, "restore"); err != nil {
-			return fmt.Errorf("step %q: %w", operation.ID, err)
-		}
-	}
-	return nil
+	return executeSteps(definition.Steps, destination, temporary, "restore", output, confirm)
 }

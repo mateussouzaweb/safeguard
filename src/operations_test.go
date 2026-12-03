@@ -2,6 +2,7 @@ package safeguard
 
 import (
 	"archive/tar"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -73,7 +74,7 @@ func TestComposeSteps(t *testing.T) {
 	dump := step{Context: "compose", Action: "exec", Service: "app", Command: []string{"dump"}, CommandOutput: "dump"}
 	compressed := archive
 	compressed.Action, compressed.Artifact = "compress", "data.tar.gz"
-	if err := executeSteps([]step{archive, compressed, dump}, project, artifacts, "capture"); err != nil {
+	if err := executeSteps([]step{archive, compressed, dump}, project, artifacts, "capture", io.Discard, nil); err != nil {
 		t.Fatal(err)
 	}
 	if raw, err := os.ReadFile(filepath.Join(artifacts, "dump")); err != nil || string(raw) != "dump" {
@@ -85,9 +86,9 @@ func TestComposeSteps(t *testing.T) {
 	if err := validateRestoreArtifacts(steps, artifacts); err != nil {
 		t.Fatal(err)
 	}
-	mustFailWith(t, executeSteps(steps, project, artifacts, "restore"), "volume must be empty")
+	mustFailWith(t, executeSteps(steps, project, artifacts, "restore", io.Discard, nil), "volume must be empty")
 	t.Setenv("TEST_MODE", "restore")
-	if err := executeSteps(steps, project, artifacts, "restore"); err != nil {
+	if err := executeSteps(steps, project, artifacts, "restore", io.Discard, nil); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(log)
@@ -96,7 +97,7 @@ func TestComposeSteps(t *testing.T) {
 	}
 	t.Setenv("TEST_FAIL", "yes")
 	mustFailWith(t, executeStep(dump, project, testDir(t, root, "failed"), "capture"), "Docker Compose exec failed")
-	mustFailWith(t, executeSteps(steps, project, artifacts, "restore"), "Docker Compose cp failed")
+	mustFailWith(t, executeSteps(steps, project, artifacts, "restore", io.Discard, nil), "Docker Compose cp failed")
 }
 
 func TestComposeFileTransfers(t *testing.T) {
@@ -157,7 +158,7 @@ func TestHostSteps(t *testing.T) {
 		{Action: "compress", Path: "decompressed", Artifact: "item.tar.gz", Direction: "restore"},
 		{Action: "exec", Command: []string{"touch", "finished"}},
 	}
-	if err := executeSteps(capture, source, artifacts, "capture"); err != nil {
+	if err := executeSteps(capture, source, artifacts, "capture", io.Discard, nil); err != nil {
 		t.Fatal(err)
 	}
 	if raw, err := os.ReadFile(filepath.Join(artifacts, "tree", "item")); err != nil || string(raw) != "directory data" {
@@ -166,7 +167,7 @@ func TestHostSteps(t *testing.T) {
 	if err := validateRestoreArtifacts(restore, artifacts); err != nil {
 		t.Fatal(err)
 	}
-	if err := executeSteps(restore, target, artifacts, "restore"); err != nil {
+	if err := executeSteps(restore, target, artifacts, "restore", io.Discard, nil); err != nil {
 		t.Fatal(err)
 	}
 	for file, want := range map[string]string{
@@ -204,7 +205,7 @@ func TestServiceActions(t *testing.T) {
 			{Action: "exec", Command: []string{"touch", mode + "-ran"}},
 			{Context: "compose", Action: "run", Service: "app", Command: []string{"true"}},
 		}
-		if err := executeSteps(steps, project, project, mode); err != nil {
+		if err := executeSteps(steps, project, project, mode, io.Discard, nil); err != nil {
 			t.Fatalf("%s: %v", mode, err)
 		}
 		if _, err := os.Stat(filepath.Join(project, mode+"-ran")); err != nil {
