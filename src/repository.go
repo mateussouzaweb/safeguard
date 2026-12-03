@@ -164,51 +164,25 @@ func (repo repository) capture(source string, policy retentionPolicy) error {
 	return repo.run("", nil, append(args, "--prune")...)
 }
 
-func (repo repository) requireCompleteSnapshot(id string) error {
+func (repo repository) completeSnapshot(id string) (snapshotEntry, error) {
 	const invalid = "snapshot does not belong to this participant"
 	if !fullSnapshotID.MatchString(id) {
-		return errors.New(invalid)
+		return snapshotEntry{}, errors.New(invalid)
 	}
 	entries, err := repo.inventory("complete")
 	if err != nil {
-		return err
+		return snapshotEntry{}, err
 	}
-	if !slices.ContainsFunc(entries, func(entry snapshotEntry) bool { return entry.ID == id }) {
-		return errors.New(invalid)
-	}
-	return nil
-}
-
-func (repo repository) inspect(id string, output io.Writer) error {
-	if err := repo.requireCompleteSnapshot(id); err != nil {
-		return err
-	}
-	sections := []struct {
-		heading string
-		args    []string
-	}{
-		{"Snapshot metadata", []string{"cat", "snapshot", id}},
-		{"Restore statistics", []string{"stats", "--mode", "restore-size", id}},
-		{"Files and directories", []string{"ls", "--long", id}},
-	}
-	for i, section := range sections {
-		if i > 0 {
-			if _, err := fmt.Fprintln(output); err != nil {
-				return err
-			}
-		}
-		if _, err := fmt.Fprintln(output, section.heading); err != nil {
-			return err
-		}
-		if err := repo.run("", output, section.args...); err != nil {
-			return err
+	for _, entry := range entries {
+		if entry.ID == id {
+			return entry, nil
 		}
 	}
-	return nil
+	return snapshotEntry{}, errors.New(invalid)
 }
 
 func (repo repository) restore(id, destination string) error {
-	if err := repo.requireCompleteSnapshot(id); err != nil {
+	if _, err := repo.completeSnapshot(id); err != nil {
 		return err
 	}
 	if err := repo.run("", nil, "check", "--read-data"); err != nil {

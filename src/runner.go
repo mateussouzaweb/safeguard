@@ -122,6 +122,7 @@ func runWithInput(args []string, input io.Reader, output, prompts io.Writer, con
 	flags.SetOutput(io.Discard)
 	project := flags.String("project", ".", "project directory")
 	var snapshot, destination string
+	var asJSON bool
 	switch action {
 	case "backup", "list":
 	case "inspect", "restore":
@@ -129,6 +130,10 @@ func runWithInput(args []string, input io.Reader, output, prompts io.Writer, con
 		flags.StringVar(&snapshot, "snapshot", "", "snapshot ID")
 	default:
 		return errors.New(expectedCommand)
+	}
+	if action == "list" || action == "inspect" {
+		syntax += " [--json]"
+		flags.BoolVar(&asJSON, "json", false, "output as JSON")
 	}
 	if action == "restore" {
 		syntax += " [--destination <path>]"
@@ -196,7 +201,7 @@ func runWithInput(args []string, input io.Reader, output, prompts io.Writer, con
 	if action != "backup" {
 		if _, err := os.Stat(filepath.Join(repo.directory, "config")); errors.Is(err, os.ErrNotExist) {
 			if action == "list" {
-				return json.NewEncoder(output).Encode([]snapshotEntry{})
+				return writeSnapshotList(output, []snapshotEntry{}, asJSON)
 			}
 			return errors.New("backup repository has not been initialized")
 		} else if err != nil {
@@ -225,9 +230,9 @@ func runWithInput(args []string, input io.Reader, output, prompts io.Writer, con
 		slices.SortStableFunc(entries, func(a, b snapshotEntry) int {
 			return b.Time.Compare(*a.Time)
 		})
-		return json.NewEncoder(output).Encode(entries)
+		return writeSnapshotList(output, entries, asJSON)
 	case "inspect":
-		return repo.inspect(snapshot, output)
+		return repo.inspect(snapshot, output, asJSON)
 	default:
 		return restore(source, snapshot, destination, repo, output, confirm)
 	}

@@ -125,11 +125,15 @@ func fakeRestic(mode string, args []string) error {
 		if len(args) == 8 && args[5] == id && args[6] == "--target" && mode == "runner" {
 			return os.CopyFS(args[7], os.DirFS(snapshot))
 		}
-	case "cat", "ls", "stats":
-		command := strings.Join(args[4:], " ")
-		switch command {
-		case "cat snapshot " + id, "ls --long " + id, "stats --mode restore-size " + id:
-			_, err := fmt.Fprintln(os.Stdout, command)
+	case "stats":
+		if strings.Join(args[4:], " ") == "stats --json --mode restore-size "+id {
+			return encoder.Encode(map[string]int{"total_size": 1024, "total_file_count": 2})
+		}
+	case "ls":
+		if strings.Join(args[4:], " ") == "ls --json "+id {
+			_, err := fmt.Fprintln(os.Stdout, `{"struct_type":"snapshot"}
+{"struct_type":"node","type":"dir","path":"/artifacts","mode":2147484141,"uid":1000,"gid":1000,"mtime":"2026-01-01T00:00:00Z"}
+{"message_type":"node","type":"file","path":"/artifacts/data file","mode":420,"uid":1000,"gid":1000,"size":1024,"mtime":"2026-01-01T00:00:00Z"}`)
 			return err
 		}
 	case "check":

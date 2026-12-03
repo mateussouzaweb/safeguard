@@ -92,6 +92,17 @@ func TestRunnerHostFileWithoutDocker(t *testing.T) {
 	if err := f.run(&output, "list"); err != nil {
 		t.Fatal(err)
 	}
+	lines := strings.Split(strings.TrimSuffix(output.String(), "\n"), "\n")
+	if len(lines) != 4 || lines[0] != "Snapshots" ||
+		!strings.Contains(lines[1], "Processed (KB)") ||
+		strings.Join(strings.Fields(lines[2]), " ") != f.id+" 2026-01-01T00:00:00Z backup-host 2 1.024" ||
+		strings.Join(strings.Fields(lines[3]), " ") != olderID+" 2026-01-01T01:00:00+02:00 - - -" {
+		t.Fatalf("unexpected snapshot table: %q", output.String())
+	}
+	output.Reset()
+	if err := f.run(&output, "list", "--json"); err != nil {
+		t.Fatal(err)
+	}
 	var entries []snapshotEntry
 	if err := json.Unmarshal(output.Bytes(), &entries); err != nil || len(entries) != 2 {
 		t.Fatalf("expected two snapshots in %q: %v", output.String(), err)
@@ -131,11 +142,39 @@ func TestRunnerSnapshotInspection(t *testing.T) {
 	if err := f.run(&output, "inspect", "--snapshot", f.id); err != nil {
 		t.Fatal(err)
 	}
-	want := "Snapshot metadata\ncat snapshot " + f.id +
-		"\n\nRestore statistics\nstats --mode restore-size " + f.id +
-		"\n\nFiles and directories\nls --long " + f.id + "\n"
+	want := `Snapshot metadata
+Field  Value
+ID     ` + f.id + `
+Time   2026-01-01T00:00:00Z
+Host   backup-host
+Paths  .
+Tags   example:app, complete
+
+Restore statistics
+Field      Value
+Entries    2
+Size (KB)  1.024
+
+Files and directories
+Type  Permissions  UID   GID   Size (KB)  Modified              Path
+dir   drwxr-xr-x   1000  1000  -          2026-01-01T00:00:00Z  "/artifacts"
+file  -rw-r--r--   1000  1000  1.024      2026-01-01T00:00:00Z  "/artifacts/data file"
+`
 	if output.String() != want {
 		t.Fatalf("output = %q, want %q", output.String(), want)
+	}
+	output.Reset()
+	if err := f.run(&output, "inspect", "--snapshot", f.id, "--json"); err != nil {
+		t.Fatal(err)
+	}
+	var report snapshotInspection
+	if err := json.Unmarshal(output.Bytes(), &report); err != nil {
+		t.Fatalf("invalid JSON inspection report: %v", err)
+	}
+	if report.Snapshot.ID != f.id || report.Restore.Count != 2 || report.Restore.Size == nil ||
+		*report.Restore.Size != 1024 || len(report.Files) != 2 || report.Files[0].Size != nil ||
+		report.Files[1].Path != "/artifacts/data file" || report.Files[1].Size == nil || *report.Files[1].Size != 1024 {
+		t.Fatalf("unexpected JSON inspection report: %s", output.String())
 	}
 	output.Reset()
 	mustFailWith(t, f.run(&output, "inspect"), "--snapshot <snapshot-id>")
@@ -419,7 +458,7 @@ steps:
 	backupPath := filepath.Join(f.project, "backup.yml")
 	writeTestFile(t, backupPath, backupWithoutPassword)
 	output.Reset()
-	if err := runWithInput([]string{"list", "--project", f.project}, strings.NewReader("stdin secret\nignored\n"), &output, &prompts, approveRecovery); err != nil {
+	if err := runWithInput([]string{"list", "--project", f.project, "--json"}, strings.NewReader("stdin secret\nignored\n"), &output, &prompts, approveRecovery); err != nil {
 		t.Fatal(err)
 	}
 	if got := prompts.String(); got != "Enter backup repository password: " {
