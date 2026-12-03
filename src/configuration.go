@@ -32,8 +32,11 @@ type repositorySettings struct {
 
 var repositoryIdentityPattern = regexp.MustCompile(`^([a-zA-Z0-9_.-]+:[a-zA-Z0-9_.-]+|safeguard-[A-Z2-7]{26,})$`)
 
-func passwordPath(input io.Reader, configured string) (string, func(), error) {
+func passwordPath(input io.Reader, prompts io.Writer, configured string) (string, func(), error) {
 	if configured == "" {
+		if _, err := fmt.Fprint(prompts, "Enter backup repository password: "); err != nil {
+			return "", nil, fmt.Errorf("write password prompt: %w", err)
+		}
 		line, err := bufio.NewReader(input).ReadString('\n')
 		if err != nil && !errors.Is(err, io.EOF) {
 			return "", nil, fmt.Errorf("read backup password from stdin: %w", err)

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -55,7 +56,7 @@ func (f runnerFixture) definitions(t *testing.T, capture, restore string) {
 }
 
 func (f runnerFixture) run(output *bytes.Buffer, action string, args ...string) error {
-	return runWithInput(append([]string{action, "--project", f.project}, args...), strings.NewReader("fixture password\n"), output, approveRecovery)
+	return runWithInput(append([]string{action, "--project", f.project}, args...), strings.NewReader("fixture password\n"), output, io.Discard, approveRecovery)
 }
 
 func approveRecovery(string) error { return nil }
@@ -141,7 +142,7 @@ func TestInPlaceRecovery(t *testing.T) {
 	var output bytes.Buffer
 	t.Chdir(f.project)
 	run := func(args ...string) error {
-		return runWithInput(args, strings.NewReader("fixture password\n"), &output, approveRecovery)
+		return runWithInput(args, strings.NewReader("fixture password\n"), &output, io.Discard, approveRecovery)
 	}
 	if err := run("backup"); err != nil {
 		t.Fatal(err)
@@ -159,7 +160,7 @@ func TestInPlaceRecovery(t *testing.T) {
 		}
 		return confirmRecovery(bufio.NewReader(strings.NewReader("no\n")), &output, prompt)
 	}
-	mustFailWith(t, runWithInput(args, strings.NewReader("fixture password\n"), &output, confirm), "confirmation declined")
+	mustFailWith(t, runWithInput(args, strings.NewReader("fixture password\n"), &output, io.Discard, confirm), "confirmation declined")
 	if raw, err := os.ReadFile(filename); err != nil || string(raw) != "current" {
 		t.Fatalf("declined restore changed source: %q, %v", raw, err)
 	}
@@ -188,7 +189,7 @@ func TestRecoveryRequiresConfirmation(t *testing.T) {
 		input := bufio.NewReader(strings.NewReader(responses))
 		confirm := func(prompt string) error { return confirmRecovery(input, &output, prompt) }
 		args := []string{"restore", "--project", f.project, "--snapshot", f.id, "--destination", f.destination}
-		return runWithInput(args, strings.NewReader("fixture password\n"), &output, confirm)
+		return runWithInput(args, strings.NewReader("fixture password\n"), &output, io.Discard, confirm)
 	}
 
 	mustFailWith(t, recover("no\n"), "confirmation declined")
@@ -300,9 +301,12 @@ limitations: []
 steps:
   - {id: data, action: copy, path: data, artifact: data, direction: restore}
 `)
-	var output bytes.Buffer
-	if err := runWithInput([]string{"backup", "--project", f.project}, strings.NewReader(""), &output, approveRecovery); err != nil {
+	var output, prompts bytes.Buffer
+	if err := runWithInput([]string{"backup", "--project", f.project}, strings.NewReader(""), &output, &prompts, approveRecovery); err != nil {
 		t.Fatal(err)
+	}
+	if prompts.Len() != 0 {
+		t.Fatalf("unexpected prompt with configured password: %q", prompts.String())
 	}
 	raw, err := os.ReadFile(log)
 	if err != nil || !strings.Contains(string(raw), "--tag example:app,complete --group-by  --keep-daily 7 --keep-weekly 4 --prune") {
@@ -320,14 +324,18 @@ steps:
 `
 	backupPath := filepath.Join(f.project, "backup.yml")
 	writeTestFile(t, backupPath, backupWithoutPassword)
-	if err := runWithInput([]string{"list", "--project", f.project}, strings.NewReader("stdin secret\nignored\n"), &output, approveRecovery); err != nil {
+	output.Reset()
+	if err := runWithInput([]string{"list", "--project", f.project}, strings.NewReader("stdin secret\nignored\n"), &output, &prompts, approveRecovery); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(output.String(), f.id) {
+	if got := prompts.String(); got != "Enter backup repository password: " {
+		t.Fatalf("password prompt = %q", got)
+	}
+	if !json.Valid(output.Bytes()) || !strings.Contains(output.String(), f.id) {
 		t.Fatalf("missing snapshot ID in %q", output.String())
 	}
 	restoreArgs := []string{"restore", "--project", f.project, "--snapshot", f.id, "--destination", f.destination}
-	if err := runWithInput(restoreArgs, strings.NewReader("stdin secret\n"), &output, approveRecovery); err != nil {
+	if err := runWithInput(restoreArgs, strings.NewReader("stdin secret\n"), &output, io.Discard, approveRecovery); err != nil {
 		t.Fatal(err)
 	}
 	if raw, err := os.ReadFile(filepath.Join(f.destination, "data")); err != nil || string(raw) != "fixture" {

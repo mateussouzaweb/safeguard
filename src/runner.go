@@ -84,7 +84,7 @@ func Run(args []string, output io.Writer) error {
 		}
 		return confirmRecovery(input, terminal, prompt)
 	}
-	return runWithInput(args, os.Stdin, output, confirm)
+	return runWithInput(args, os.Stdin, output, os.Stderr, confirm)
 }
 
 func confirmRecovery(input *bufio.Reader, output io.Writer, prompt string) error {
@@ -101,7 +101,7 @@ func confirmRecovery(input *bufio.Reader, output io.Writer, prompt string) error
 	return errors.New("recovery confirmation declined or unavailable")
 }
 
-func runWithInput(args []string, input io.Reader, output io.Writer, confirm func(string) error) error {
+func runWithInput(args []string, input io.Reader, output, prompts io.Writer, confirm func(string) error) error {
 	if len(args) == 0 {
 		return errors.New("expected backup, list, or restore")
 	}
@@ -174,7 +174,7 @@ func runWithInput(args []string, input io.Reader, output io.Writer, confirm func
 			return err
 		}
 	}
-	password, cleanup, err := passwordPath(input, config.Password)
+	password, cleanup, err := passwordPath(input, prompts, config.Password)
 	if err != nil {
 		return err
 	}
