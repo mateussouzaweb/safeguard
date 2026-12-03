@@ -75,39 +75,43 @@ func Run(args []string, output io.Writer) error {
 			terminal.Close()
 		}
 	}()
-	confirm := func(prompt string) error {
+	confirm := func(prompt string, allowSkip bool) (bool, error) {
 		if terminal == nil {
 			var err error
 			terminal, err = os.OpenFile("/dev/tty", os.O_RDWR, 0)
 			if err != nil {
-				return fmt.Errorf("recovery requires an interactive terminal: %w", err)
+				return false, fmt.Errorf("recovery requires an interactive terminal: %w", err)
 			}
 			input = bufio.NewReader(terminal)
 		}
-		return confirmRecovery(input, terminal, prompt)
+		return confirmRecovery(input, terminal, prompt, allowSkip)
 	}
 	return runWithInput(args, os.Stdin, output, os.Stderr, confirm)
 }
 
-func confirmRecovery(input *bufio.Reader, output io.Writer, prompt string) error {
-	if _, err := fmt.Fprintf(output, "%s [y/yes to continue] ", prompt); err != nil {
-		return err
+func confirmRecovery(input *bufio.Reader, output io.Writer, prompt string, allowSkip bool) (bool, error) {
+	if _, err := fmt.Fprintf(output, "%s ", prompt); err != nil {
+		return false, err
 	}
 	response, err := input.ReadString('\n')
 	if err == nil {
 		switch strings.TrimSpace(response) {
 		case "Y", "y", "Yes", "yes":
-			return nil
+			return true, nil
+		case "skip":
+			if allowSkip {
+				return false, nil
+			}
 		}
 	}
-	return errors.New("recovery confirmation declined or unavailable")
+	return false, errors.New("recovery confirmation declined or unavailable")
 }
 
 func logOperationStatus(output io.Writer, action, status string) {
 	fmt.Fprintf(output, "%s [%s] %s %s\n", time.Now().Format(time.RFC3339), action, action, status)
 }
 
-func runWithInput(args []string, input io.Reader, output, prompts io.Writer, confirm func(string) error) (runErr error) {
+func runWithInput(args []string, input io.Reader, output, prompts io.Writer, confirm func(string, bool) (bool, error)) (runErr error) {
 	const expectedCommand = "expected backup, list, inspect, or restore"
 	if len(args) == 0 {
 		return errors.New(expectedCommand)
@@ -296,7 +300,7 @@ func matchImages(services []string, current, expected map[string]string) bool {
 	return true
 }
 
-func restore(source, id, destinationPath string, repo repository, output io.Writer, confirm func(string) error) error {
+func restore(source, id, destinationPath string, repo repository, output io.Writer, confirm func(string, bool) (bool, error)) error {
 	destination, err := realPath(destinationPath)
 	if err != nil {
 		return err
@@ -314,15 +318,24 @@ func restore(source, id, destinationPath string, repo repository, output io.Writ
 		prompt = "In-place recovery may overwrite project files, change live service data, or interrupt services. " +
 			"If recovery stops or fails, completed changes remain applied.\n" + prompt
 	}
-	if err := confirm(prompt); err != nil {
+	if _, err := confirm(prompt, false); err != nil {
 		return err
 	}
-	for _, operation := range definition.Steps {
+	approved := make([]step, 0, len(definition.Steps))
+	for i, operation := range definition.Steps {
 		prompt := fmt.Sprintf("Should restore run the step %q?", operation.ID)
-		if err := confirm(prompt); err != nil {
+		if i == 0 {
+			prompt = `Review the restore steps below. For each step, enter "y" or "yes" to approve it, "skip" to omit it, or "no" to cancel the restore.` + "\n" + prompt
+		}
+		runStep, err := confirm(prompt, true)
+		if err != nil {
 			return fmt.Errorf("step %q: %w", operation.ID, err)
 		}
+		if runStep {
+			approved = append(approved, operation)
+		}
 	}
+	definition.Steps = approved
 	logOperationStatus(output, "restore", "started for "+source)
 	temporary, err := os.MkdirTemp("", "restore-")
 	if err != nil {

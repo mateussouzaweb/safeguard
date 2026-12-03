@@ -59,7 +59,7 @@ func (f runnerFixture) run(output *bytes.Buffer, action string, args ...string) 
 	return runWithInput(append([]string{action, "--project", f.project}, args...), strings.NewReader("fixture password\n"), output, io.Discard, approveRecovery)
 }
 
-func approveRecovery(string) error { return nil }
+func approveRecovery(string, bool) (bool, error) { return true, nil }
 
 func mustFailWith(t *testing.T, err error, message string) {
 	t.Helper()
@@ -198,13 +198,13 @@ func TestInPlaceRecovery(t *testing.T) {
 	}
 	writeTestFile(t, filename, "current")
 	args := []string{"restore", "--snapshot", f.id}
-	confirm := func(prompt string) error {
+	confirm := func(prompt string, allowSkip bool) (bool, error) {
 		for _, text := range []string{"In-place recovery", "overwrite", "completed changes remain", f.project, f.id} {
 			if !strings.Contains(prompt, text) {
 				t.Errorf("in-place prompt missing %q: %s", text, prompt)
 			}
 		}
-		return confirmRecovery(bufio.NewReader(strings.NewReader("no\n")), &output, prompt)
+		return confirmRecovery(bufio.NewReader(strings.NewReader("no\n")), &output, prompt, allowSkip)
 	}
 	mustFailWith(t, runWithInput(args, strings.NewReader("fixture password\n"), &output, io.Discard, confirm), "confirmation declined")
 	if raw, err := os.ReadFile(filename); err != nil || string(raw) != "current" {
@@ -233,12 +233,15 @@ func TestRecoveryRequiresConfirmation(t *testing.T) {
 	recover := func(responses string) error {
 		output.Reset()
 		input := bufio.NewReader(strings.NewReader(responses))
-		confirm := func(prompt string) error { return confirmRecovery(input, &output, prompt) }
+		confirm := func(prompt string, allowSkip bool) (bool, error) {
+			return confirmRecovery(input, &output, prompt, allowSkip)
+		}
 		args := []string{"restore", "--project", f.project, "--snapshot", f.id, "--destination", f.destination}
 		return runWithInput(args, strings.NewReader("fixture password\n"), &output, io.Discard, confirm)
 	}
 
 	mustFailWith(t, recover("no\n"), "confirmation declined")
+	mustFailWith(t, recover("skip\n"), "confirmation declined")
 	mustNotExist(t, f.log)
 	mustFailWith(t, recover("yes\n"), `step "first"`)
 	mustFailWith(t, recover("y\nno\n"), `step "first"`)
@@ -252,7 +255,8 @@ func TestRecoveryRequiresConfirmation(t *testing.T) {
 	if strings.Contains(output.String(), restoreStarted) || strings.Contains(output.String(), "[restore] step started:") {
 		t.Errorf("restore started before all approvals: %s", &output)
 	}
-	for _, expected := range []string{"Are you sure", f.id, f.destination,
+	const stepInstructions = `Review the restore steps below. For each step, enter "y" or "yes" to approve it, "skip" to omit it, or "no" to cancel the restore.`
+	for _, expected := range []string{"Are you sure", f.id, f.destination, stepInstructions + "\n",
 		`Should restore run the step "first"?`, `Should restore run the step "second"?`} {
 		if !strings.Contains(output.String(), expected) {
 			t.Errorf("missing %q in confirmation prompts: %s", expected, &output)
@@ -260,6 +264,9 @@ func TestRecoveryRequiresConfirmation(t *testing.T) {
 	}
 	if err := recover("yes\nyes\nyes\n"); err != nil {
 		t.Fatal(err)
+	}
+	if strings.Count(output.String(), stepInstructions) != 1 {
+		t.Errorf("expected step instructions once: %s", &output)
 	}
 	lastPrompt := strings.Index(output.String(), `Should restore run the step "second"?`)
 	start := strings.Index(output.String(), restoreStarted)
@@ -270,6 +277,16 @@ func TestRecoveryRequiresConfirmation(t *testing.T) {
 		if raw, err := os.ReadFile(path); err != nil || string(raw) != "service data" {
 			t.Fatalf("restore of %s produced %q: %v", path, raw, err)
 		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := recover("yes\nskip\nyes\n"); err != nil {
+		t.Fatal(err)
+	}
+	mustNotExist(t, first)
+	if raw, err := os.ReadFile(second); err != nil || string(raw) != "service data" {
+		t.Fatalf("restore after skipping first step produced %q: %v", raw, err)
 	}
 }
 
