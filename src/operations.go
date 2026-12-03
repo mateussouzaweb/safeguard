@@ -157,20 +157,14 @@ func validateRestoreArtifacts(steps []step, artifacts string) error {
 	return nil
 }
 
-func executeSteps(steps []step, project, artifacts, mode string, output io.Writer, confirm func(string) error) error {
+func executeSteps(steps []step, project, artifacts, mode string, output io.Writer) error {
 	job := "backup"
 	if mode == "restore" {
 		job = "restore"
 	}
 	for _, operation := range steps {
 		logStatus := func(status string) {
-			fmt.Fprintf(output, "%s [%s] - step %s: %s\n", time.Now().Format(time.RFC3339), job, status, operation.ID)
-		}
-		if confirm != nil {
-			prompt := fmt.Sprintf("run recovery step %q (%s %s)?", operation.ID, operation.Context, operation.Action)
-			if err := confirm(prompt); err != nil {
-				return fmt.Errorf("step %q: %w", operation.ID, err)
-			}
+			fmt.Fprintf(output, "%s [%s] step %s: %s\n", time.Now().Format(time.RFC3339), job, status, operation.ID)
 		}
 		logStatus("started")
 		if err := executeStep(operation, project, artifacts, mode); err != nil {

@@ -66,7 +66,7 @@ safeguard restore --snapshot "$SNAPSHOT_ID" --destination /path/to/recovery-proj
 
 Set `settings.password` or supply the password as the first line of stdin.
 
-Omit `--destination` to restore into the project directory. In-place recovery can overwrite files or change live services, and an interrupted restore can leave partial changes. For a separate Compose destination, use an isolated project with matching images. Confirm recovery and each step at the terminal.
+Omit `--destination` to restore into the project directory. In-place recovery can overwrite files or change live services, and an interrupted restore can leave partial changes. For a separate Compose destination, use an isolated project with matching images. Confirm recovery and approve every step at the terminal before execution begins.
 
 For containerized usage, see [Docker](#docker).
 

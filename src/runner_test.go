@@ -85,7 +85,7 @@ func TestRunnerHostFileWithoutDocker(t *testing.T) {
 	if err := f.run(&output, "backup"); err != nil {
 		t.Fatal(err)
 	}
-	checkStepLogs(t, output.String(), "backup", "data", "started", "completed")
+	checkOperationLogs(t, output.String(), "backup", f.project, "data", "completed", "finished")
 	output.Reset()
 	olderID := strings.Repeat("0", 64)
 	t.Setenv("TEST_OLDER_SNAPSHOT_ID", olderID)
@@ -112,7 +112,7 @@ func TestRunnerHostFileWithoutDocker(t *testing.T) {
 	if err := f.run(&output, "restore", "--snapshot", f.id, "--destination", f.destination); err != nil {
 		t.Fatal(err)
 	}
-	checkStepLogs(t, output.String(), "restore", "data", "started", "completed")
+	checkOperationLogs(t, output.String(), "restore", f.project, "data", "completed", "finished")
 	if raw, err := os.ReadFile(recovered); err != nil || string(raw) != "service data" {
 		t.Fatalf("restored %q: %v", raw, err)
 	}
@@ -151,21 +151,29 @@ func TestRunnerLogsFailedBackupStep(t *testing.T) {
 		"{id: data, action: copy, path: recovered.txt, artifact: data, direction: restore}")
 	var output bytes.Buffer
 	mustFailWith(t, f.run(&output, "backup"), `step "missing"`)
-	checkStepLogs(t, output.String(), "backup", "missing", "started", "failed")
+	checkOperationLogs(t, output.String(), "backup", f.project, "missing", "failed", "failed")
 }
 
-func checkStepLogs(t *testing.T, output, job, id string, statuses ...string) {
+func checkOperationLogs(t *testing.T, output, job, project, id, stepOutcome, outcome string) {
 	t.Helper()
+	prefix := "[" + job + "] " + job + " "
+	stepPrefix := "[" + job + "] step "
+	messages := []string{
+		prefix + "started for " + project,
+		stepPrefix + "started: " + id,
+		stepPrefix + stepOutcome + ": " + id,
+		prefix + outcome,
+	}
 	lines := strings.Split(strings.TrimSuffix(output, "\n"), "\n")
-	if len(lines) != len(statuses) {
-		t.Fatalf("unexpected step logs: %q", output)
+	if len(lines) != len(messages) {
+		t.Fatalf("unexpected operation logs: %q", output)
 	}
 	for i, line := range lines {
 		timestamp, message, _ := strings.Cut(line, " ")
 		if _, err := time.Parse(time.RFC3339, timestamp); err != nil {
 			t.Errorf("invalid log timestamp: %v", err)
 		}
-		if want := "[" + job + "] - step " + statuses[i] + ": " + id; message != want {
+		if want := messages[i]; message != want {
 			t.Errorf("log message = %q, want %q", message, want)
 		}
 	}
@@ -237,16 +245,30 @@ func TestRecoveryRequiresConfirmation(t *testing.T) {
 	mustNotExist(t, first)
 	mustNotExist(t, second)
 	mustFailWith(t, recover("Y\nYes\nno\n"), `step "second"`)
-	if raw, err := os.ReadFile(first); err != nil || string(raw) != "service data" {
-		t.Fatalf("approved step did not restore first.txt: %q, %v", raw, err)
-	}
+	mustNotExist(t, first)
 	mustNotExist(t, second)
-	if strings.Contains(output.String(), "[restore] - step started: second") {
-		t.Errorf("declined step appears in execution logs: %s", &output)
+	mustNotExist(t, f.log)
+	const restoreStarted = "[restore] restore started for "
+	if strings.Contains(output.String(), restoreStarted) || strings.Contains(output.String(), "[restore] step started:") {
+		t.Errorf("restore started before all approvals: %s", &output)
 	}
-	for _, expected := range []string{f.id, f.destination, `"first" (host copy)`, `"second" (host copy)`} {
+	for _, expected := range []string{"Are you sure", f.id, f.destination,
+		`Should restore run the step "first"?`, `Should restore run the step "second"?`} {
 		if !strings.Contains(output.String(), expected) {
 			t.Errorf("missing %q in confirmation prompts: %s", expected, &output)
+		}
+	}
+	if err := recover("yes\nyes\nyes\n"); err != nil {
+		t.Fatal(err)
+	}
+	lastPrompt := strings.Index(output.String(), `Should restore run the step "second"?`)
+	start := strings.Index(output.String(), restoreStarted)
+	if lastPrompt < 0 || start <= lastPrompt {
+		t.Errorf("expected restore to start after the last prompt: %s", &output)
+	}
+	for _, path := range []string{first, second} {
+		if raw, err := os.ReadFile(path); err != nil || string(raw) != "service data" {
+			t.Fatalf("restore of %s produced %q: %v", path, raw, err)
 		}
 	}
 }

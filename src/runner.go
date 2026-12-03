@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 )
 
 type manifest struct {
@@ -102,7 +103,11 @@ func confirmRecovery(input *bufio.Reader, output io.Writer, prompt string) error
 	return errors.New("recovery confirmation declined or unavailable")
 }
 
-func runWithInput(args []string, input io.Reader, output, prompts io.Writer, confirm func(string) error) error {
+func logOperationStatus(output io.Writer, action, status string) {
+	fmt.Fprintf(output, "%s [%s] %s %s\n", time.Now().Format(time.RFC3339), action, action, status)
+}
+
+func runWithInput(args []string, input io.Reader, output, prompts io.Writer, confirm func(string) error) (runErr error) {
 	const expectedCommand = "expected backup, list, inspect, or restore"
 	if len(args) == 0 {
 		return errors.New(expectedCommand)
@@ -143,6 +148,18 @@ func runWithInput(args []string, input io.Reader, output, prompts io.Writer, con
 	source, err := realPath(*project)
 	if err != nil {
 		return err
+	}
+	if action == "backup" {
+		logOperationStatus(output, action, "started for "+source)
+	}
+	if action == "backup" || action == "restore" {
+		defer func() {
+			if runErr != nil {
+				logOperationStatus(output, action, "failed")
+				return
+			}
+			logOperationStatus(output, action, "finished")
+		}()
 	}
 	backup := filepath.Join(source, "backup")
 	info, err := os.Lstat(backup)
@@ -243,7 +260,7 @@ func capture(source string, backup definition, repo repository, policy retention
 		return err
 	}
 	defer os.RemoveAll(temporary)
-	if err := executeSteps(backup.Steps, source, temporary, "capture", output, nil); err != nil {
+	if err := executeSteps(backup.Steps, source, temporary, "capture", output); err != nil {
 		return err
 	}
 	var daemon string
@@ -292,7 +309,7 @@ func restore(source, id, destinationPath string, repo repository, output io.Writ
 	if err != nil {
 		return err
 	}
-	prompt := fmt.Sprintf("Begin recovery of snapshot %q into %q?", id, destination)
+	prompt := fmt.Sprintf("Are you sure you want to restore snapshot %q into %q?", id, destination)
 	if inPlace {
 		prompt = "In-place recovery may overwrite project files, change live service data, or interrupt services. " +
 			"If recovery stops or fails, completed changes remain applied.\n" + prompt
@@ -300,6 +317,13 @@ func restore(source, id, destinationPath string, repo repository, output io.Writ
 	if err := confirm(prompt); err != nil {
 		return err
 	}
+	for _, operation := range definition.Steps {
+		prompt := fmt.Sprintf("Should restore run the step %q?", operation.ID)
+		if err := confirm(prompt); err != nil {
+			return fmt.Errorf("step %q: %w", operation.ID, err)
+		}
+	}
+	logOperationStatus(output, "restore", "started for "+source)
 	temporary, err := os.MkdirTemp("", "restore-")
 	if err != nil {
 		return err
@@ -360,5 +384,5 @@ func restore(source, id, destinationPath string, repo repository, output io.Writ
 			return err
 		}
 	}
-	return executeSteps(definition.Steps, destination, temporary, "restore", output, confirm)
+	return executeSteps(definition.Steps, destination, temporary, "restore", output)
 }
