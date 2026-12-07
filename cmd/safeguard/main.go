@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"syscall"
 
-	safeguard "github.com/mateussouzaweb/safeguard/src"
+	"github.com/mateussouzaweb/safeguard/src/cli"
 )
 
 // Set by the release build using the Go linker.
@@ -15,6 +15,8 @@ var version = "development"
 
 const usage = `Usage:
   safeguard backup [--project <path>]
+  safeguard sync [--project <path>]
+  safeguard download [--project <path>] [--remote <remote-id>]
   safeguard list [--project <path>] [--json]
   safeguard inspect [--project <path>] --snapshot <snapshot-id> [--json]
   safeguard restore [--project <path>] --snapshot <snapshot-id> [--destination <path>]
@@ -24,10 +26,12 @@ const usage = `Usage:
 The project defaults to the current directory.
 
 Commands:
-  backup   Capture and verify a backup snapshot.
-  list     Show completed snapshots.
-  inspect  Show snapshot metadata, restore statistics, and files.
-  restore  Restore a snapshot. The destination defaults to the project directory.
+  backup    Capture and verify a backup snapshot.
+  sync      Retry uploading the local repository to the configured S3 destination.
+  download  Download and verify the configured S3 repository for local recovery.
+  list      Show completed snapshots.
+  inspect   Show snapshot metadata, restore statistics, and files.
+  restore   Restore a snapshot. The destination defaults to the project directory.
 `
 
 func run(args []string, output io.Writer) error {
@@ -43,7 +47,7 @@ func run(args []string, output io.Writer) error {
 		_, err := fmt.Fprintln(output, "safeguard", version)
 		return err
 	}
-	return safeguard.Run(args, output)
+	return cli.Run(args, output)
 }
 
 func main() {
@@ -51,9 +55,9 @@ func main() {
 	args := os.Args[1:]
 
 	// Docker Compose exec bypasses the image entrypoint. The command symlinks
-	// invoke this binary as backup, list, inspect, or restore.
+	// invoke this binary as backup, sync, download, list, inspect, or restore.
 	switch command := filepath.Base(os.Args[0]); command {
-	case "backup", "list", "inspect", "restore":
+	case "backup", "sync", "download", "list", "inspect", "restore":
 		args = append([]string{command}, args...)
 	}
 

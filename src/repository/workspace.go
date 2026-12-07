@@ -1,0 +1,87 @@
+package repository
+
+import (
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"syscall"
+)
+
+var ErrNotInitialized = errors.New("backup repository has not been initialized")
+
+// Workspace holds the lock for a project's backup directory.
+type Workspace struct {
+	project string
+	dir     string
+	lock    *os.File
+}
+
+func LockWorkspace(project string) (*Workspace, error) {
+	directory := filepath.Join(project, "backup")
+	info, err := os.Lstat(directory)
+	if err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return nil, errors.New("backup path must not be a symlink")
+	}
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		return nil, err
+	}
+	lock, err := os.OpenFile(filepath.Join(directory, ".runner-lock"), os.O_CREATE|os.O_RDONLY|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = lock.Close()
+		return nil, errors.New("backup operation failed or is already running")
+	}
+	return &Workspace{project: project, dir: directory, lock: lock}, nil
+}
+
+func (workspace *Workspace) Close() error {
+	return workspace.lock.Close()
+}
+
+type Session struct {
+	Repository Repository
+	Identity   string
+	cleanup    func()
+}
+
+func (workspace *Workspace) Open(config Config, creating bool, input io.Reader, prompts io.Writer) (Session, error) {
+	directory := filepath.Join(workspace.dir, repositoryDirectory)
+	repo := config.Open(directory, "", "")
+	if !creating {
+		initialized, err := repo.Initialized()
+		if err != nil {
+			return Session{}, err
+		}
+		if !initialized {
+			return Session{}, ErrNotInitialized
+		}
+	}
+	password, cleanup, err := PasswordFile(input, prompts, config.Password)
+	if err != nil {
+		return Session{}, err
+	}
+	identity, err := LoadIdentity(workspace.dir, filepath.Base(workspace.project), config.Namespace, repo, creating)
+	if err != nil {
+		cleanup()
+		return Session{}, err
+	}
+	return Session{config.Open(directory, password, identity.Identity), identity.Identity, cleanup}, nil
+}
+
+func (session Session) Close() {
+	session.cleanup()
+}
+
+// MirrorSource returns the files and directories needed to recover a workspace.
+func (workspace *Workspace) MirrorSource(repo Repository) (Mirror, error) {
+	if info, err := os.Lstat(filepath.Join(workspace.dir, repositoryDirectory)); err != nil || !info.IsDir() {
+		return Mirror{}, errors.New("sync requires a local repository directory")
+	}
+	if info, err := os.Lstat(filepath.Join(workspace.dir, identityFilename)); err != nil || !info.Mode().IsRegular() {
+		return Mirror{}, errors.New("sync requires a regular backup/safeguard.json file")
+	}
+	return describeMirror(workspace.dir, repo), nil
+}

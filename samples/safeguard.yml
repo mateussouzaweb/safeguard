@@ -1,0 +1,190 @@
+version: 1
+
+# Repository information
+repository:
+  type: restic # restic or borg
+  namespace: example
+  password: ${RESTIC_PASSWORD}
+  retention: all
+
+# Optional. Omit remotes for local backups only.
+remotes:
+  # AWS S3. Set the region to match your bucket.
+  - id: primary
+    type: s3
+    bucket: example-backups
+    prefix: production/example-app
+    region: us-east-1
+    accessKey: ${AWS_ACCESS_KEY_ID}
+    secretKey: ${AWS_SECRET_ACCESS_KEY}
+
+  # Backblaze B2. Set the endpoint and region to match your bucket.
+  - id: secondary
+    type: s3
+    bucket: example-b2-backups
+    prefix: production/example-app
+    endpoint: https://s3.us-west-004.backblazeb2.com
+    region: us-west-004
+    accessKey: ${B2_APPLICATION_KEY_ID}
+    secretKey: ${B2_APPLICATION_KEY}
+
+  # Disk or mounted NFS. Create this directory before syncing.
+  - id: nfs
+    type: disk
+    path: /mnt/backup-nfs/example-app
+
+# Backup operation
+backup:
+  limitations:
+    - Captures only the host and Compose paths listed below.
+  steps:
+    - id: stop-host-app
+      context: systemd
+      action: stop
+      service: example-app.service
+
+    - id: capture-host-state
+      context: host
+      action: exec
+      command: [cat, state.txt]
+      output: host-state.txt
+
+    - id: capture-host-config
+      context: host
+      action: copy
+      path: app.conf
+      artifact: host-app.conf
+      direction: capture
+
+    - id: archive-host-uploads
+      context: host
+      action: compress
+      path: uploads
+      artifact: host-uploads.tar.gz
+      direction: capture
+
+    - id: start-host-app
+      context: systemd
+      action: start
+      service: example-app.service
+
+    - id: start-compose-app
+      context: compose
+      action: start
+      service: app
+
+    - id: check-compose-image
+      context: compose
+      action: run
+      service: app
+      options: ["-T"]
+      command: [sh, -c, "command -v cat"]
+
+    - id: capture-compose-state
+      context: compose
+      action: exec
+      service: app
+      command: [cat, /data/state.txt]
+      output: compose-state.txt
+
+    - id: stop-compose-app
+      context: compose
+      action: stop
+      service: app
+
+    - id: capture-compose-config
+      context: compose
+      action: copy
+      service: app
+      path: /data/app.conf
+      artifact: compose-app.conf
+      direction: capture
+
+    - id: archive-compose-uploads
+      context: compose
+      action: compress
+      service: app
+      path: /data/uploads
+      artifact: compose-uploads.tar.gz
+      direction: capture
+
+    - id: restart-compose-app
+      context: compose
+      action: start
+      service: app
+
+# Restore operation
+restore:
+  limitations:
+    - Restores only the files listed below and does not remove unrelated files.
+  steps:
+    - id: stop-host-app
+      context: systemd
+      action: stop
+      service: example-app.service
+
+    - id: restore-host-state
+      context: host
+      action: exec
+      command: [sh, -c, "cat > state.txt"]
+      input: host-state.txt
+
+    - id: restore-host-config
+      context: host
+      action: copy
+      path: app.conf
+      artifact: host-app.conf
+      direction: restore
+      replace: true
+
+    - id: restore-host-uploads
+      context: host
+      action: compress
+      path: uploads
+      artifact: host-uploads.tar.gz
+      direction: restore
+
+    - id: start-host-app
+      context: systemd
+      action: start
+      service: example-app.service
+
+    - id: check-compose-image
+      context: compose
+      action: run
+      service: app
+      options: ["-T"]
+      command: [sh, -c, "command -v cat"]
+
+    - id: stop-compose-app
+      context: compose
+      action: stop
+      service: app
+
+    - id: restore-compose-config
+      context: compose
+      action: copy
+      service: app
+      path: /data/app.conf
+      artifact: compose-app.conf
+      direction: restore
+
+    - id: restore-compose-uploads
+      context: compose
+      action: compress
+      service: app
+      path: /data/uploads
+      artifact: compose-uploads.tar.gz
+      direction: restore
+
+    - id: start-compose-app
+      context: compose
+      action: start
+      service: app
+
+    - id: restore-compose-state
+      context: compose
+      action: exec
+      service: app
+      command: [sh, -c, "cat > /data/state.txt"]
+      input: compose-state.txt

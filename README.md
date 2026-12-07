@@ -1,51 +1,63 @@
 # Safeguard
 
-Safeguard perform consistent backup and recovery steps from YAML files.
+Safeguard helps you prepare for recovery before you need it. Define what a project needs to preserve and how it should be restored. Safeguard makes those steps repeatable, verifies each backup, and lets you recover from a snapshot you choose.
 
-- Can be used to perform backup and restoration for config files, databases, uploads, logs, etc.
-- Each service defines the operations needed to capture and restore its data into consistent steps. 
-- It uses Restic under the hood for service-owned backups and recovery.
-- It keeps an encrypted Restic repository under each service's `backup/repository/` directory.
+Safeguard runs the backup steps you define in `safeguard.yml` and stores snapshots in an encrypted Restic or BorgBackup repository. It can mirror the repository to S3-compatible storage with rclone or to a filesystem directory with rsync. Each snapshot records the restore steps, so you can recover from the local repository or download a copy from a mirror first.
 
-For native Linux usage, install Safeguard and Restic. Steps with `context: compose` also require Docker Engine and the Compose plugin. To run Safeguard itself in Docker, use the [container image](#docker-usage), which includes Restic and the Docker and Compose clients.
+## Get started
+
+- **Docker.** Use the Safeguard container image, which bundles the backup and sync tools. [Docker setup](#docker-usage)
+- **Native Linux.** Install Safeguard and the repository tool you plan to use, Restic or BorgBackup. Add rclone for S3-compatible mirrors or rsync for disk mirrors. Steps that interact with Compose services require Docker Engine and the Compose plugin.
 
 ## Usage
 
-Create `backup.yml` and `recovery.yml` files in your project directory. This example backs up and restores `app.conf`.
+### Configure the project
+
+Create `safeguard.yml` in your project directory. This example backs up and restores `app.conf` and mirrors the encrypted repository to an S3-compatible bucket.
 
 ```yaml
-# backup.yml
 version: 1
-settings:
+repository:
+  type: restic
   namespace: production
-  password: "replace-with-your-repository-password"
+  password: password
   retention: daily-weekly
-limitations:
-  - Only app.conf is captured.
-steps:
-  - id: capture-app-config
-    context: host
-    action: copy
-    path: app.conf
-    artifact: app-config
-    direction: capture
+remotes:
+  - id: primary
+    type: s3
+    bucket: my-backups
+    prefix: production/my-app
+    region: us-east-1
+    endpoint: https://s3.example.com
+    accessKey: access-key
+    secretKey: secret-key
+backup:
+  limitations:
+    - Only app.conf is captured.
+  steps:
+    - id: capture-app-config
+      context: host
+      action: copy
+      path: app.conf
+      artifact: app-config
+      direction: capture
+restore:
+  limitations:
+    - Only app.conf is restored.
+  steps:
+    - id: restore-app-config
+      context: host
+      action: copy
+      path: app.conf
+      artifact: app-config
+      direction: restore
 ```
 
-```yaml
-# recovery.yml
-version: 1
-limitations:
-  - Only app.conf is restored.
-steps:
-  - id: restore-app-config
-    context: host
-    action: copy
-    path: app.conf
-    artifact: app-config
-    direction: restore
-```
+See the [configuration reference](SPECIFICATION.md) for fields and supported actions, and the [sample configuration](samples/safeguard.yml) for more examples.
 
-Run these commands from the project directory, or use `--project <path>`.
+### Back up and inspect a snapshot
+
+Run the commands from the project directory or pass `--project <path>`.
 
 ```bash
 # Enter the project directory
@@ -59,96 +71,50 @@ safeguard list
 
 # Show metadata, restore statistics, and files for a completed snapshot
 safeguard inspect --snapshot "$SNAPSHOT_ID"
+```
 
-# Restore the selected snapshot into a separate directory
+### Restore a snapshot
+
+Use a snapshot ID from `safeguard list`.
+
+```bash
+# Restore into a separate directory
 safeguard restore --snapshot "$SNAPSHOT_ID" --destination /path/to/recovery-project
 ```
 
-Set `settings.password` or supply the password as the first line of stdin.
+Omit `--destination` to restore into the project directory. In-place recovery can overwrite files or change live services, and an interrupted restore can leave partial changes. For a separate Compose destination, use an isolated project with matching images.
 
-Omit `--destination` to restore into the project directory. In-place recovery can overwrite files or change live services, and an interrupted restore can leave partial changes. For a separate Compose destination, use an isolated project with matching images. Confirm recovery, then reply `yes` to run a step, `skip` to omit it, or `no` to cancel the restore. All prompts are answered before execution begins.
+Confirm recovery, then reply `yes` to run a step, `skip` to omit it, or `no` to cancel the restore. All prompts are answered before execution begins.
 
-For containerized usage, see [Docker](#docker).
+## Sync and Recovery
 
-## Specifications
+### Sync remote mirrors
 
-### Configuration
+After a local backup passes verification and retention completes, Safeguard mirrors the encrypted repository and `backup/safeguard.json` to every configured remote. It attempts all remotes and reports each failed upload while keeping the local snapshot available. Run `safeguard sync` to verify the local repository and retry the uploads without capturing new data.
 
-Both YAML files use `version: 1`. Set the required `namespace` and `retention` values under `settings` in `backup.yml`. Set `password` there or provide it via stdin. Keep the contents of `recovery.yml` consistent with the snapshot you restore.
+### Recover from a remote
 
-### Actions
+For disaster recovery, keep a separate copy of `safeguard.yml` and the repository password. Put the configuration in a recovery project and run:
 
-Each step needs a unique `id` within its file. The default context is `host`. Compose and systemd steps require a `service`.
+```bash
+safeguard download --project /path/to/recovery-project --remote primary
+safeguard list --project /path/to/recovery-project
+safeguard restore --project /path/to/recovery-project --snapshot "$SNAPSHOT_ID"
+```
 
-| Context | Action | Fields and behavior |
+`download` selects the sole configured remote automatically. With multiple remotes, pass `--remote <id>`. For S3, it can use read-only credentials with list and read access. It verifies the downloaded repository with the repository password before installing it, and requires a project without an existing `backup/repository`. The downloaded `backup/safeguard.json` preserves the original identity even if the recovery project has a different directory name.
+
+### Command flags
+
+| Command flag | Applies to | Description |
 | --- | --- | --- |
-| `host`, `compose` | `exec` | Run a `command` argument list in the project directory or in an existing Compose container. Use `input` for stdin and `output` to capture stdout as artifacts. |
-| `compose` | `run` | Run a `command` argument list in a temporary container. Use the optional `options` list for Compose run flags. |
-| `host`, `compose` | `copy` | Transfer a regular file or directory between `path` and a raw `artifact`. Set `direction` to `capture` or `restore`. |
-| `host`, `compose` | `compress` | Transfer a regular file or directory between `path` and a gzip-compressed tar `artifact`. Set `direction` to `capture` or `restore`. |
-| `systemd`, `compose` | `start`, `stop` | Start or stop the named `service`. |
-
-### Retention and storage
-
-Set `settings.retention` in `backup.yml`.
-
-| Policy | Snapshots kept |
-| --- | --- |
-| `all` | All snapshots. |
-| `last-three` | The three most recent snapshots. |
-| `daily-weekly` | The latest snapshot per day for seven days and per week for four weeks with backups. |
-
-Keep a separate copy of `backup/`, including `backup/safeguard.json`, which records the namespace and the stable identity used to find snapshots.
+| `--project` | All commands | Project directory. Defaults to the current directory. |
+| `--remote` | `download` | Remote ID. Required when multiple remotes are configured. |
+| `--snapshot` | `inspect`, `restore` | Required ID of the snapshot to restore. |
 
 ## Scheduling
 
-Systemd is the recommended scheduler for Safeguard backups. Set `settings.password` in each project's `backup.yml` for automation. The service and timer below run a daily backup. Use an account with access to the project and any services in the backup definition.
-
-Save as `/etc/systemd/system/safeguard-backup.service`:
-
-```ini
-[Unit]
-Description=Safeguard project backup
-
-[Service]
-Type=oneshot
-User=ubuntu
-ExecStart=/usr/local/bin/safeguard backup --project /path/to/project
-```
-
-Save as `/etc/systemd/system/safeguard-backup.timer`:
-
-```ini
-[Unit]
-Description=Run the Safeguard backup daily
-
-[Timer]
-OnCalendar=*-*-* 02:00:00
-Persistent=true
-
-[Install]
-WantedBy=timers.target
-```
-
-```bash
-# Reload the unit files
-sudo systemctl daemon-reload
-
-# Enable and start the timer
-sudo systemctl enable --now safeguard-backup.timer
-
-# View backup logs
-sudo journalctl -u safeguard-backup.service
-```
-
-As an alternative, add this entry to the backup user's crontab:
-
-```cron
-# Back up the project daily at 02:00.
-0 2 * * * /usr/local/bin/safeguard backup --project /path/to/project
-```
-
-Ensure Restic is on the job's `PATH`.
+See [scheduling Safeguard backups](SCHEDULING.md) for systemd and cron examples.
 
 ## Docker Usage
 
@@ -182,20 +148,11 @@ docker compose exec safeguard restore --project /srv/projects/app-one --snapshot
 
 Add a bind mount and pass `--destination` to restore into a separate directory.
 
-Reuse the [systemd timer](#scheduling) and update the service as shown below. Set `WorkingDirectory` to the directory containing `compose.yml`.
-
-```ini
-WorkingDirectory=/path/to/compose-directory
-ExecStartPre=/usr/bin/docker compose up -d safeguard
-ExecStart=/usr/bin/docker compose exec -T safeguard backup --project /srv/projects/app-one
-ExecStart=/usr/bin/docker compose exec -T safeguard backup --project /srv/projects/app-two
-```
-
-Cron can also run the non-interactive `exec -T` commands while the container is running.
+See [scheduling Docker backups](SCHEDULING.md#scheduling-with-docker) to run backups automatically.
 
 ## Development
 
-Use Go to test and build the runner. Generated builds will be available in `bin/` folder:
+Use Go to test the project and build binaries in `bin/`.
 
 ```bash
 # Run all Go tests

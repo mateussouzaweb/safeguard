@@ -1,0 +1,75 @@
+package repository
+
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+
+	"github.com/mateussouzaweb/safeguard/src/internal/yamlutil"
+	"go.yaml.in/yaml/v3"
+)
+
+type Factory func(directory, passwordFile, identity string) Repository
+
+type Config struct {
+	Type      string
+	Namespace string
+	Password  string
+	Retention RetentionPolicy
+	open      Factory
+}
+
+func ParseConfig(node *yaml.Node, providers map[string]Factory) (Config, error) {
+	var settings Config
+	values, ok := yamlutil.Fields(node, "type", "namespace", "password", "retention")
+	if !ok {
+		return settings, errors.New("invalid repository configuration")
+	}
+	for name, node := range values {
+		value, valid := yamlutil.Scalar(node, "!!str")
+		if !valid || value == "" || strings.ContainsAny(value, "\x00\r\n") {
+			return settings, fmt.Errorf("invalid repository.%s", name)
+		}
+		switch name {
+		case "type":
+			settings.Type = value
+		case "namespace":
+			if !ValidNamespace(value) {
+				return settings, errors.New("invalid repository.namespace")
+			}
+			settings.Namespace = value
+		case "password":
+			settings.Password = value
+		case "retention":
+			settings.Retention = RetentionPolicy(value)
+			if !settings.Retention.Valid() {
+				return settings, errors.New("invalid repository.retention")
+			}
+		}
+	}
+	if settings.Type == "" {
+		return settings, errors.New("repository.type is required in safeguard.yml")
+	}
+	if settings.Namespace == "" {
+		return settings, errors.New("repository.namespace is required in safeguard.yml")
+	}
+	if settings.Retention == "" {
+		return settings, errors.New("repository.retention is required in safeguard.yml")
+	}
+	settings.open = providers[settings.Type]
+	if settings.open == nil {
+		return settings, fmt.Errorf("unsupported repository.type %q", settings.Type)
+	}
+	return settings, nil
+}
+
+func (config Config) Open(directory, passwordFile, identity string) Repository {
+	return config.open(directory, passwordFile, identity)
+}
+
+var namespacePattern = regexp.MustCompile(`^[a-zA-Z0-9_.-]+$`)
+
+func ValidNamespace(name string) bool {
+	return namespacePattern.MatchString(name)
+}

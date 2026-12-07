@@ -1,0 +1,77 @@
+package repository
+
+import (
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+)
+
+// Import stages a transfer under the workspace lock and installs a verified repository.
+func (workspace *Workspace) Import(config Config, input io.Reader, prompts io.Writer, fetch func(Mirror) error) error {
+	passwordFile, cleanup, err := PasswordFile(input, prompts, config.Password)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	backup := workspace.dir
+	directory := filepath.Join(backup, repositoryDirectory)
+
+	if _, err := os.Lstat(directory); err == nil {
+		return errors.New("download requires a project without an existing backup/repository")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	stage, err := os.MkdirTemp(backup, ".download-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(stage)
+	stagedDirectory := filepath.Join(stage, repositoryDirectory)
+	stagedRepo := config.Open(stagedDirectory, passwordFile, "")
+	if err := fetch(describeMirror(stage, stagedRepo)); err != nil {
+		return err
+	}
+	initialized, err := stagedRepo.Initialized()
+	if err != nil {
+		return err
+	}
+	if !initialized {
+		return errors.New("downloaded backup is missing an initialized repository")
+	}
+	settings, err := LoadIdentity(stage, "", config.Namespace, stagedRepo, false)
+	if err != nil {
+		return err
+	}
+	stagedRepo = config.Open(stagedDirectory, passwordFile, settings.Identity)
+	if err := stagedRepo.Verify(); err != nil {
+		return err
+	}
+	snapshots, err := stagedRepo.Snapshots()
+	if err != nil {
+		return err
+	}
+	if len(snapshots) == 0 {
+		return errors.New("downloaded repository has no completed snapshots for this project")
+	}
+
+	// Install the identity first so a visible repository always has its metadata.
+	// If an earlier install stopped there, reuse the same identity on retry.
+	metadata := filepath.Join(backup, identityFilename)
+	err = os.Link(filepath.Join(stage, identityFilename), metadata)
+	if errors.Is(err, os.ErrExist) {
+		if info, err := os.Lstat(metadata); err != nil || !info.Mode().IsRegular() {
+			return errors.New("download requires a regular backup/safeguard.json file")
+		}
+		existing, err := LoadIdentity(backup, "", config.Namespace, stagedRepo, false)
+		if err != nil {
+			return err
+		}
+		if existing != settings {
+			return errors.New("downloaded repository identity differs from backup/safeguard.json")
+		}
+	} else if err != nil {
+		return err
+	}
+	return os.Rename(stagedDirectory, directory)
+}
