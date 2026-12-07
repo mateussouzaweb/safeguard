@@ -18,6 +18,7 @@ func TestProjectCredentialEnvironment(t *testing.T) {
 	testsupport.WriteFile(t, filepath.Join(root, "safeguard.yml"), `
 version: 1
 repository:
+  path: backups
   type: restic
   namespace: example
   retention: all
@@ -46,7 +47,7 @@ remotes:
 }
 
 func TestConfigurationDocumentValidation(t *testing.T) {
-	const base = "version: 1.0\nrepository: {type: borg, namespace: example, retention: all}\n" +
+	const base = "version: 1.0\nrepository: {type: borg, namespace: example, retention: all, path: backups}\n" +
 		"backup: {limitations: [], steps: [{id: data, action: copy, path: source.txt, artifact: data, direction: capture}]}\n" +
 		"restore: {limitations: [], steps: [{id: data, action: copy, path: recovered.txt, artifact: data, direction: restore}]}\n"
 	for _, tc := range []struct{ name, source, wantError string }{
@@ -82,8 +83,8 @@ func TestRunReportsInvalidProjectConfiguration(t *testing.T) {
 	const restore = "restore: {limitations: [], steps: [{id: data, action: copy, path: recovered.txt, artifact: data, direction: restore}]}\n"
 	for _, tc := range []struct{ name, source, want string }{
 		{"missing repository", "version: 1\n", "repository is required"},
-		{"invalid backup", "version: 1\nrepository: {type: restic, namespace: example, retention: all}\nbackup: null\n", "backup:"},
-		{"invalid remote", "version: 1\nrepository: {type: restic, namespace: example, retention: all}\n" + backup + restore + "remotes: {}", "remotes must be a list"},
+		{"invalid backup", "version: 1\nrepository: {type: restic, namespace: example, retention: all, path: backups}\nbackup: null\n", "backup:"},
+		{"invalid remote", "version: 1\nrepository: {type: restic, namespace: example, retention: all, path: backups}\n" + backup + restore + "remotes: {}", "remotes must be a list"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			testsupport.WriteFile(t, filepath.Join(root, "safeguard.yml"), tc.source)

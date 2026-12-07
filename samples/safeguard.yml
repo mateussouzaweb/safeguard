@@ -3,6 +3,7 @@ version: 1
 # Repository information
 repository:
   type: restic # restic or borg
+  path: ./backup # Relative to the project, or an absolute path
   namespace: example
   password: ${RESTIC_PASSWORD}
   retention: all

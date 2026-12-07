@@ -18,6 +18,7 @@ Create `safeguard.yml` in your project directory. This example backs up and rest
 ```yaml
 version: 1
 repository:
+  path: ./backup
   type: restic
   namespace: production
   password: password
@@ -90,7 +91,7 @@ Confirm recovery, then reply `yes` to run a step, `skip` to omit it, or `no` to 
 
 ### Sync remote mirrors
 
-After a local backup passes verification and retention completes, Safeguard mirrors the encrypted repository and `backup/safeguard.json` to every configured remote. It attempts all remotes and reports each failed upload while keeping the local snapshot available. Run `safeguard sync` to verify the local repository and retry the uploads without capturing new data.
+After a local backup passes verification and retention completes, Safeguard mirrors the encrypted repository and `safeguard.json` to every configured remote. It attempts all remotes and reports each failed upload while keeping the local snapshot available. Run `safeguard sync` to verify the local repository and retry the uploads without capturing new data.
 
 ### Recover from a remote
 
@@ -102,7 +103,7 @@ safeguard list --project /path/to/recovery-project
 safeguard restore --project /path/to/recovery-project --snapshot "$SNAPSHOT_ID"
 ```
 
-`download` selects the sole configured remote automatically. With multiple remotes, pass `--remote <id>`. For S3, it can use read-only credentials with list and read access. It verifies the downloaded repository with the repository password before installing it, and requires a project without an existing `backup/repository`. The downloaded `backup/safeguard.json` preserves the original identity even if the recovery project has a different directory name.
+`download` selects the sole configured remote automatically. With multiple remotes, pass `--remote <id>`. For S3, it can use read-only credentials with list and read access. It verifies the downloaded repository with the repository password before installing it, and requires the configured backup directory to have no existing `repository/`. The downloaded `safeguard.json` preserves the original identity even if the recovery project has a different directory name.
 
 ### Command flags
 

@@ -18,7 +18,7 @@ func (workspace *Workspace) Import(config Config, input io.Reader, prompts io.Wr
 	directory := filepath.Join(backup, repositoryDirectory)
 
 	if _, err := os.Lstat(directory); err == nil {
-		return errors.New("download requires a project without an existing backup/repository")
+		return errors.New("download requires a project without an existing local repository")
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -61,14 +61,14 @@ func (workspace *Workspace) Import(config Config, input io.Reader, prompts io.Wr
 	err = os.Link(filepath.Join(stage, identityFilename), metadata)
 	if errors.Is(err, os.ErrExist) {
 		if info, err := os.Lstat(metadata); err != nil || !info.Mode().IsRegular() {
-			return errors.New("download requires a regular backup/safeguard.json file")
+			return errors.New("download requires a regular safeguard.json file")
 		}
 		existing, err := LoadIdentity(backup, "", config.Namespace, stagedRepo, false)
 		if err != nil {
 			return err
 		}
 		if existing != settings {
-			return errors.New("downloaded repository identity differs from backup/safeguard.json")
+			return errors.New("downloaded repository identity differs from safeguard.json")
 		}
 	} else if err != nil {
 		return err

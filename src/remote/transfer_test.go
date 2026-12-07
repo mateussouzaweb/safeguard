@@ -52,12 +52,12 @@ func TestSelectRemote(t *testing.T) {
 
 func TestSyncAttemptsEveryRemoteAndReportsFailures(t *testing.T) {
 	project := t.TempDir()
-	workspace, err := repository.LockWorkspace(project)
+	workspace, err := repository.LockWorkspace(project, "backups")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer workspace.Close()
-	root := filepath.Join(project, "backup")
+	root := filepath.Join(project, "backups")
 	testsupport.Dir(t, root, "repository")
 	testsupport.WriteFile(t, filepath.Join(root, "safeguard.json"), "{}")
 	want := repository.Mirror{Root: root, Files: []string{"safeguard.json"}, Directories: []string{"repository"}, ExcludedFiles: []string{"repository/lock"}, ExcludedDirectories: []string{"repository/cache"}}
@@ -103,7 +103,7 @@ func TestSyncExistingRejectsInvalidLocalRepository(t *testing.T) {
 		repo       repository.Repository
 		metadata   bool
 	}{
-		{"missing metadata", "requires backup/safeguard.json", syncRepository{}, false},
+		{"missing metadata", "requires safeguard.json", syncRepository{}, false},
 		{"inventory failed", "provider failure", syncRepository{snapshotErr: failure}, true},
 		{"no completed snapshots", "requires at least one completed local snapshot", syncRepository{}, true},
 		{"verification failed", "provider failure", syncRepository{snapshots: []repository.SnapshotEntry{{ID: "complete"}}, verifyErr: failure}, true},
@@ -111,16 +111,16 @@ func TestSyncExistingRejectsInvalidLocalRepository(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			project := t.TempDir()
-			workspace, err := repository.LockWorkspace(project)
+			workspace, err := repository.LockWorkspace(project, "backups")
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer workspace.Close()
 			if tc.metadata {
-				testsupport.WriteFile(t, filepath.Join(project, "backup", "safeguard.json"), `{"identity":"team:source","namespace":"team"}`)
+				testsupport.WriteFile(t, filepath.Join(project, "backups", "safeguard.json"), `{"identity":"team:source","namespace":"team"}`)
 			}
 			var doc yaml.Node
-			if err := yaml.Unmarshal([]byte("type: restic\nnamespace: team\nretention: all\npassword: fixture"), &doc); err != nil {
+			if err := yaml.Unmarshal([]byte("type: restic\nnamespace: team\nretention: all\npath: backups\npassword: fixture"), &doc); err != nil {
 				t.Fatal(err)
 			}
 			cfg, err := repository.ParseConfig(doc.Content[0], map[string]repository.Factory{"restic": func(string, string, string) repository.Repository { return tc.repo }})

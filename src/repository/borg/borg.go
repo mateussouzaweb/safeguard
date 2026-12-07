@@ -85,7 +85,7 @@ func (repo borgRepository) Initialized() (bool, error) {
 		return false, err
 	}
 	if !strings.HasPrefix(strings.TrimSpace(string(raw)), "[repository]") {
-		return false, errors.New("backup/repository is not a Borg repository")
+		return false, errors.New("local repository is not a Borg repository")
 	}
 	return true, nil
 }

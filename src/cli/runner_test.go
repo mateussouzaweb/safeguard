@@ -37,7 +37,7 @@ func newRunnerFixture(t *testing.T) runnerFixture {
 
 func (f runnerFixture) definitions(t *testing.T, capture, restore string) {
 	t.Helper()
-	config := "version: 1\nrepository:\n  type: restic\n  namespace: example\n  retention: all\n"
+	config := "version: 1\nrepository:\n  type: restic\n  namespace: example\n  retention: all\n  path: backups\n"
 	config += "backup:\n  limitations: []\n  steps:\n    - " + capture + "\n"
 	config += "restore:\n  limitations: []\n  steps:\n    - " + restore + "\n"
 	testsupport.WriteFile(t, filepath.Join(f.project, "safeguard.yml"), config)
@@ -336,7 +336,7 @@ func TestRunnerLock(t *testing.T) {
 	f := newRunnerFixture(t)
 	f.definitions(t, "{id: data, action: copy, path: data, artifact: data, direction: capture}",
 		"{id: data, action: copy, path: data, artifact: data, direction: restore}")
-	backup := testsupport.Dir(t, f.project, "backup")
+	backup := testsupport.Dir(t, f.project, "backups")
 	lock, err := os.Create(filepath.Join(backup, ".runner-lock"))
 	if err != nil {
 		t.Fatal(err)
@@ -359,12 +359,12 @@ func TestExistingRepositoryRequiresSettings(t *testing.T) {
 	f := newRunnerFixture(t)
 	f.definitions(t, "{id: data, action: copy, path: data, artifact: data, direction: capture}",
 		"{id: data, action: copy, path: data, artifact: data, direction: restore}")
-	backup := testsupport.Dir(t, f.project, "backup")
+	backup := testsupport.Dir(t, f.project, "backups")
 	repo := testsupport.Dir(t, backup, "repository")
 	testsupport.WriteFile(t, filepath.Join(repo, "config"), "")
 	var output bytes.Buffer
 	for _, action := range []string{"backup", "list"} {
-		testsupport.RequireError(t, f.run(&output, action), "existing repository requires backup/safeguard.json")
+		testsupport.RequireError(t, f.run(&output, action), "existing repository requires safeguard.json")
 		testsupport.RequireMissing(t, filepath.Join(backup, "safeguard.json"))
 	}
 }
@@ -377,7 +377,7 @@ func TestRunnerRequiresNamespaceAndRetention(t *testing.T) {
 	testsupport.RequireError(t, f.run(&output, "backup"), "repository.namespace is required")
 	testsupport.WriteFile(t, config, "version: 1\nrepository:\n  type: restic\n  namespace: example\n")
 	testsupport.RequireError(t, f.run(&output, "backup"), "repository.retention is required")
-	testsupport.RequireMissing(t, filepath.Join(f.project, "backup", "safeguard.json"))
+	testsupport.RequireMissing(t, filepath.Join(f.project, "backups", "safeguard.json"))
 }
 
 func TestRunnerRepositoryConfig(t *testing.T) {
@@ -407,7 +407,7 @@ func TestRunnerRepositoryConfig(t *testing.T) {
 	if err != nil || !strings.Contains(string(raw), "--tag example:app,complete --group-by  --keep-daily 7 --keep-weekly 4 --prune") {
 		t.Fatalf("configured retention was not applied: %q, %v", raw, err)
 	}
-	config, err := os.ReadFile(filepath.Join(f.project, "backup", "safeguard.json"))
+	config, err := os.ReadFile(filepath.Join(f.project, "backups", "safeguard.json"))
 	if err != nil || strings.TrimSpace(string(config)) != `{"identity":"example:app","namespace":"example"}` {
 		t.Fatalf("unexpected repository settings %q: %v", config, err)
 	}
@@ -512,17 +512,24 @@ func TestRunnerDownloadThenRestore(t *testing.T) {
 	f := newRunnerFixture(t)
 	f.definitions(t, "{id: data, action: copy, path: data, artifact: data, direction: capture}",
 		"{id: data, action: copy, path: data, artifact: data, direction: restore}")
-	config, err := os.ReadFile(filepath.Join(f.project, "safeguard.yml"))
+	configFile := filepath.Join(f.project, "safeguard.yml")
+	config, err := os.ReadFile(configFile)
 	if err != nil {
 		t.Fatal(err)
 	}
+	localPath := filepath.Join("storage", "local")
+	withBackupPath := func(path string) string {
+		return strings.Replace(string(config), "  path: backups\n", "  path: "+path+"\n", 1)
+	}
+	testsupport.WriteFile(t, configFile, withBackupPath(localPath))
 	testsupport.WriteFile(t, filepath.Join(f.project, "data"), "off-site data")
 	var output bytes.Buffer
 	if err := f.run(&output, "backup"); err != nil {
 		t.Fatal(err)
 	}
 	recovery := testsupport.Dir(t, filepath.Dir(f.project), "replacement-host")
-	testsupport.WriteFile(t, filepath.Join(recovery, "safeguard.yml"), string(config)+`remotes:
+	recoveryPath := filepath.Join(filepath.Dir(f.project), "recovered-backups")
+	testsupport.WriteFile(t, filepath.Join(recovery, "safeguard.yml"), withBackupPath(recoveryPath)+`remotes:
   - id: primary
     type: s3
     bucket: other-backups
@@ -532,7 +539,8 @@ func TestRunnerDownloadThenRestore(t *testing.T) {
     bucket: test-backups
     prefix: production/app
 `)
-	t.Setenv("TEST_OFFSITE", filepath.Join(f.project, "backup"))
+	testsupport.RequireMissing(t, filepath.Join(f.project, "backups"))
+	t.Setenv("TEST_OFFSITE", filepath.Join(f.project, localPath))
 	fake := filepath.Join(f.bin, "rclone")
 	testsupport.WriteFile(t, fake, `#!/bin/sh
 [ "$1" = copy ] && [ "$2" = :s3:test-backups/production/app ] || exit 1
@@ -546,17 +554,18 @@ cp -R "$TEST_OFFSITE/repository" "$TEST_OFFSITE/safeguard.json" "$3"
 	testsupport.RequireError(t, f.run(&output, "download", "--remote", "missing"), `unknown remote "missing"`)
 	t.Setenv("RESTIC_TEST_FAIL", "yes")
 	testsupport.RequireError(t, f.run(&output, "download", "--remote", "secondary"), "restic check failed")
-	testsupport.RequireMissing(t, filepath.Join(recovery, "backup", "repository"))
-	testsupport.RequireMissing(t, filepath.Join(recovery, "backup", "safeguard.json"))
+	testsupport.RequireMissing(t, filepath.Join(recoveryPath, "repository"))
+	testsupport.RequireMissing(t, filepath.Join(recoveryPath, "safeguard.json"))
 
 	t.Setenv("RESTIC_TEST_FAIL", "")
 	if err := f.run(&output, "download", "--remote", "secondary"); err != nil {
 		t.Fatal(err)
 	}
-	testsupport.RequireError(t, f.run(&output, "download", "--remote", "secondary"), "existing backup/repository")
+	testsupport.RequireError(t, f.run(&output, "download", "--remote", "secondary"), "existing local repository")
 	if err := f.run(&output, "restore", "--snapshot", f.id); err != nil {
 		t.Fatal(err)
 	}
+	testsupport.RequireMissing(t, filepath.Join(recovery, "backups"))
 	if raw, err := os.ReadFile(filepath.Join(recovery, "data")); err != nil || string(raw) != "off-site data" {
 		t.Fatalf("restored %q: %v", raw, err)
 	}

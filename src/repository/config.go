@@ -14,6 +14,7 @@ type Factory func(directory, passwordFile, identity string) Repository
 
 type Config struct {
 	Type      string
+	Path      string
 	Namespace string
 	Password  string
 	Retention RetentionPolicy
@@ -22,7 +23,7 @@ type Config struct {
 
 func ParseConfig(node *yaml.Node, providers map[string]Factory) (Config, error) {
 	var settings Config
-	values, ok := yamlutil.Fields(node, "type", "namespace", "password", "retention")
+	values, ok := yamlutil.Fields(node, "type", "path", "namespace", "password", "retention")
 	if !ok {
 		return settings, errors.New("invalid repository configuration")
 	}
@@ -34,6 +35,8 @@ func ParseConfig(node *yaml.Node, providers map[string]Factory) (Config, error) 
 		switch name {
 		case "type":
 			settings.Type = value
+		case "path":
+			settings.Path = value
 		case "namespace":
 			if !ValidNamespace(value) {
 				return settings, errors.New("invalid repository.namespace")
@@ -56,6 +59,9 @@ func ParseConfig(node *yaml.Node, providers map[string]Factory) (Config, error) 
 	}
 	if settings.Retention == "" {
 		return settings, errors.New("repository.retention is required in safeguard.yml")
+	}
+	if settings.Path == "" {
+		return settings, errors.New("repository.path is required in safeguard.yml")
 	}
 	settings.open = providers[settings.Type]
 	if settings.open == nil {

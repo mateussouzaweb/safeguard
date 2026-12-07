@@ -17,8 +17,11 @@ type Workspace struct {
 	lock    *os.File
 }
 
-func LockWorkspace(project string) (*Workspace, error) {
-	directory := filepath.Join(project, "backup")
+func LockWorkspace(project, path string) (*Workspace, error) {
+	directory := filepath.Clean(path)
+	if !filepath.IsAbs(directory) {
+		directory = filepath.Join(project, directory)
+	}
 	info, err := os.Lstat(directory)
 	if err == nil && info.Mode()&os.ModeSymlink != 0 {
 		return nil, errors.New("backup path must not be a symlink")
@@ -81,7 +84,7 @@ func (workspace *Workspace) MirrorSource(repo Repository) (Mirror, error) {
 		return Mirror{}, errors.New("sync requires a local repository directory")
 	}
 	if info, err := os.Lstat(filepath.Join(workspace.dir, identityFilename)); err != nil || !info.Mode().IsRegular() {
-		return Mirror{}, errors.New("sync requires a regular backup/safeguard.json file")
+		return Mirror{}, errors.New("sync requires a regular safeguard.json file")
 	}
 	return describeMirror(workspace.dir, repo), nil
 }

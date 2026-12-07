@@ -23,10 +23,10 @@ func LoadIdentity(backup, participant, namespace string, repo Repository, creati
 	if err == nil {
 		var settings Identity
 		if json.Unmarshal(raw, &settings) != nil || !repositoryIdentityPattern.MatchString(settings.Identity) {
-			return Identity{}, errors.New("invalid backup/safeguard.json")
+			return Identity{}, errors.New("invalid safeguard.json")
 		}
 		if settings.Namespace != "" && settings.Namespace != namespace {
-			return Identity{}, errors.New("repository.namespace does not match backup/safeguard.json")
+			return Identity{}, errors.New("repository.namespace does not match safeguard.json")
 		}
 		if settings.Namespace == "" {
 			if previous, _, namespaced := strings.Cut(settings.Identity, ":"); namespaced && previous != namespace {
@@ -42,14 +42,14 @@ func LoadIdentity(backup, participant, namespace string, repo Repository, creati
 	}
 
 	if !creating {
-		return Identity{}, errors.New("existing repository requires backup/safeguard.json")
+		return Identity{}, errors.New("existing repository requires safeguard.json")
 	}
 	initialized, err := repo.Initialized()
 	if err != nil {
 		return Identity{}, err
 	}
 	if initialized {
-		return Identity{}, errors.New("existing repository requires backup/safeguard.json")
+		return Identity{}, errors.New("existing repository requires safeguard.json")
 	}
 	if !ValidNamespace(participant) {
 		return Identity{}, errors.New("project directory name is invalid for a configured namespace")

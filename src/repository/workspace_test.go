@@ -66,7 +66,7 @@ func TestWorkspaceImportInstallsOnlyVerifiedRepository(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			project := t.TempDir()
-			ws, err := LockWorkspace(project)
+			ws, err := LockWorkspace(project, "backups")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -129,7 +129,7 @@ func TestWorkspaceImportInstallsOnlyVerifiedRepository(t *testing.T) {
 				t.Fatalf("installed data = %q, %v", data, err)
 			}
 			err = ws.Import(config, nil, io.Discard, func(Mirror) error { t.Fatal("fetched over existing repository"); return nil })
-			testsupport.RequireError(t, err, "existing backup/repository")
+			testsupport.RequireError(t, err, "existing local repository")
 		})
 	}
 }
@@ -180,12 +180,14 @@ func TestPasswordFile(t *testing.T) {
 
 func TestParseRepositoryConfig(t *testing.T) {
 	for _, tc := range []struct{ fields, wantError string }{
-		{"type: restic\nnamespace: example\nretention: all", ""},
+		{"type: restic\nnamespace: example\nretention: all\npath: backups", ""},
+		{"type: restic\nnamespace: example\nretention: all", "repository.path is required"},
+		{"type: restic\nnamespace: example\nretention: all\npath: 123", "invalid repository.path"},
 		{"type: restic\nretention: all", "namespace is required"},
 		{"type: restic\nnamespace: example", "retention is required"},
 		{"namespace: a/b\nretention: all", "invalid repository.namespace"},
 		{"namespace: example\nretention: forever", "invalid repository.retention"},
-		{"namespace: example\nretention: all\ntype: unknown", "unsupported repository.type"},
+		{"namespace: example\nretention: all\npath: backups\ntype: unknown", "unsupported repository.type"},
 		{"namespace: example\nretention: all\npassword: 123", "invalid repository.password"},
 	} {
 		t.Run(tc.fields, func(t *testing.T) {
@@ -205,7 +207,7 @@ func TestParseRepositoryConfig(t *testing.T) {
 				testsupport.RequireError(t, err, tc.wantError)
 				return
 			}
-			if err != nil || cfg.Type != "restic" || cfg.Namespace != "example" || cfg.Retention != RetainAll {
+			if err != nil || cfg.Type != "restic" || cfg.Path != "backups" || cfg.Namespace != "example" || cfg.Retention != RetainAll {
 				t.Fatalf("config = %+v, %v", cfg, err)
 			}
 			cfg.Open("dir", "password", "example:source")
@@ -220,14 +222,14 @@ func TestLockWorkspaceRejectsUnexpectedFilesystemEntries(t *testing.T) {
 	for _, name := range []string{"symlinked backup", "backup regular file", "symlinked lock"} {
 		t.Run(name, func(t *testing.T) {
 			project := t.TempDir()
-			backup := filepath.Join(project, "backup")
+			backup := filepath.Join(project, "backups")
 			if name == "backup regular file" {
 				testsupport.WriteFile(t, backup, "keep")
 			} else {
 				target := filepath.Join(t.TempDir(), "target")
 				link := backup
 				if name == "symlinked lock" {
-					testsupport.Dir(t, project, "backup")
+					testsupport.Dir(t, project, "backups")
 					link = filepath.Join(backup, ".runner-lock")
 				}
 				if err := os.Symlink(target, link); err != nil {
@@ -235,7 +237,7 @@ func TestLockWorkspaceRejectsUnexpectedFilesystemEntries(t *testing.T) {
 				}
 				defer testsupport.RequireMissing(t, target)
 			}
-			ws, err := LockWorkspace(project)
+			ws, err := LockWorkspace(project, "backups")
 			if err == nil {
 				ws.Close()
 				t.Fatal("workspace accepted an unexpected filesystem entry")
@@ -245,7 +247,7 @@ func TestLockWorkspaceRejectsUnexpectedFilesystemEntries(t *testing.T) {
 }
 
 func TestMirrorSourceRequiresRepositoryDirectoryAndRegularIdentity(t *testing.T) {
-	workspace, err := LockWorkspace(t.TempDir())
+	workspace, err := LockWorkspace(t.TempDir(), "backups")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,9 +267,9 @@ func TestMirrorSourceRequiresRepositoryDirectoryAndRegularIdentity(t *testing.T)
 
 func TestLoadIdentityRejectsInvalidMetadata(t *testing.T) {
 	for _, tc := range []struct{ name, raw, want string }{
-		{"malformed JSON", "{", "invalid backup/safeguard.json"},
-		{"invalid identity", `{"identity":"invalid"}`, "invalid backup/safeguard.json"},
-		{"wrong namespace", `{"identity":"team:source","namespace":"team"}`, "does not match backup/safeguard.json"},
+		{"malformed JSON", "{", "invalid safeguard.json"},
+		{"invalid identity", `{"identity":"invalid"}`, "invalid safeguard.json"},
+		{"wrong namespace", `{"identity":"team:source","namespace":"team"}`, "does not match safeguard.json"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			backup := t.TempDir()

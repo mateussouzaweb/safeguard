@@ -17,6 +17,7 @@
 | Field | Required | Description |
 | --- | --- | --- |
 | `type` | Yes | Select `restic` or `borg` explicitly. |
+| `path` | Yes | Local backup directory, such as `./backup`. Relative paths are resolved from the project directory. |
 | `namespace` | Yes | Repository namespace. Use letters, digits, dots, underscores, and hyphens. |
 | `password` | No | Repository password. If omitted, supply it on the first line of stdin. Accepts [environment references](#credential-references). |
 | `retention` | Yes | [Snapshot retention policy](#retention-and-storage). |
@@ -24,6 +25,7 @@
 ```yaml
 repository:
   type: restic
+  path: ./backup
   namespace: production
   password: "${REPOSITORY_PASSWORD}"
   retention: last-three

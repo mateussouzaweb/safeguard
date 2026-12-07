@@ -41,15 +41,15 @@ func executeJob(request jobRequest, input io.Reader, output, prompts io.Writer, 
 			logOperationStatus(output, action, "finished")
 		}()
 	}
-	workspace, err := repository.LockWorkspace(source)
-	if err != nil {
-		return err
-	}
-	defer workspace.Close()
 	cfg, err := readProjectConfig(source)
 	if err != nil {
 		return err
 	}
+	workspace, err := repository.LockWorkspace(source, cfg.Repository.Path)
+	if err != nil {
+		return err
+	}
+	defer workspace.Close()
 	switch action {
 	case "list":
 		return workspace.List(cfg.Repository, input, output, prompts, request.AsJSON)
