@@ -39,7 +39,7 @@ func TestDiskMirrorsAndDownloadsFiles(t *testing.T) {
 	testsupport.WriteFile(t, filepath.Join(sourceRepo, "data"), "current snapshot")
 	testsupport.WriteFile(t, filepath.Join(sourceRepo, "lock.roster"), "stale lock")
 	testsupport.WriteFile(t, filepath.Join(source, "safeguard.json"), "identity")
-	testsupport.WriteFile(t, filepath.Join(source, ".runner-lock"), "local lock")
+	testsupport.WriteFile(t, filepath.Join(source, "safeguard.lock"), "local lock")
 	testsupport.WriteFile(t, filepath.Join(mirrorRepo, "obsolete"), "delete")
 	testsupport.WriteFile(t, filepath.Join(mirrorDir, "unrelated"), "keep")
 
@@ -53,7 +53,7 @@ func TestDiskMirrorsAndDownloadsFiles(t *testing.T) {
 	}
 	testsupport.RequireMissing(t, filepath.Join(mirrorRepo, "obsolete"))
 	testsupport.RequireMissing(t, filepath.Join(mirrorRepo, "lock.roster"))
-	testsupport.RequireMissing(t, filepath.Join(mirrorDir, ".runner-lock"))
+	testsupport.RequireMissing(t, filepath.Join(mirrorDir, "safeguard.lock"))
 	if data, err := os.ReadFile(filepath.Join(mirrorDir, "unrelated")); err != nil || string(data) != "keep" {
 		t.Fatalf("unrelated file changed: %q (%v)", data, err)
 	}

@@ -322,7 +322,7 @@ func TestRunnerLock(t *testing.T) {
 	f.definitions(t, "{id: data, action: copy, path: data, artifact: data, direction: capture}",
 		"{id: data, action: copy, path: data, artifact: data, direction: restore}")
 	backup := testsupport.Dir(t, f.project, "backups")
-	lock, err := os.Create(filepath.Join(backup, ".runner-lock"))
+	lock, err := os.Create(filepath.Join(backup, "safeguard.lock"))
 	if err != nil {
 		t.Fatal(err)
 	}

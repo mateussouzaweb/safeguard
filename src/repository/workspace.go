@@ -8,6 +8,8 @@ import (
 	"syscall"
 )
 
+const WorkspaceLockFile = "safeguard.lock"
+
 var ErrNotInitialized = errors.New("backup repository has not been initialized")
 
 // Workspace holds the lock for a project's backup directory.
@@ -29,7 +31,7 @@ func LockWorkspace(project, path string) (*Workspace, error) {
 	if err := os.MkdirAll(directory, 0o700); err != nil {
 		return nil, err
 	}
-	lock, err := os.OpenFile(filepath.Join(directory, ".runner-lock"), os.O_CREATE|os.O_RDONLY|syscall.O_NOFOLLOW, 0o600)
+	lock, err := os.OpenFile(filepath.Join(directory, WorkspaceLockFile), os.O_CREATE|os.O_RDONLY|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return nil, err
 	}

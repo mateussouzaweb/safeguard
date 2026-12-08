@@ -230,7 +230,7 @@ func TestLockWorkspaceRejectsUnexpectedFilesystemEntries(t *testing.T) {
 				link := backup
 				if name == "symlinked lock" {
 					testsupport.Dir(t, project, "backups")
-					link = filepath.Join(backup, ".runner-lock")
+					link = filepath.Join(backup, "safeguard.lock")
 				}
 				if err := os.Symlink(target, link); err != nil {
 					t.Fatal(err)

@@ -22,7 +22,7 @@ func validArtifact(name string) bool {
 		return false
 	}
 	switch top {
-	case repository.SafeguardFile, ".runner-lock", captureJournal:
+	case repository.SafeguardFile, repository.WorkspaceLockFile, captureJournal:
 		return false
 	}
 	return true
