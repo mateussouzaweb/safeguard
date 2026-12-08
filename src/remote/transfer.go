@@ -18,6 +18,7 @@ func Sync(remotes []Entry, workspace *repository.Workspace, repo repository.Repo
 	if err != nil {
 		return err
 	}
+	defer mirror.Close()
 	var failures []error
 	for _, remote := range remotes {
 		fmt.Fprintf(output, "%s [sync] sync uploading to remote %s\n", time.Now().Format(time.RFC3339), remote.ID)

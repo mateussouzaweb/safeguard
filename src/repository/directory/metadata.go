@@ -11,16 +11,36 @@ import (
 )
 
 type captureRecord struct {
-	Version    int       `json:"version"`
-	Identity   string    `json:"identity"`
-	CapturedAt time.Time `json:"capturedAt"`
+	Version    int        `json:"version"`
+	Identity   string     `json:"identity"`
+	CapturedAt time.Time  `json:"capturedAt"`
+	Artifacts  []artifact `json:"artifacts"`
+}
+
+type artifact struct {
+	Path      string `json:"path"`
+	Directory bool   `json:"directory,omitempty"`
 }
 
 func (s store) parseRecord(raw []byte) (captureRecord, error) {
 	var record captureRecord
-	if json.Unmarshal(raw, &record) != nil || record.Version != 1 ||
+	if json.Unmarshal(raw, &record) != nil || (record.Version != 1 && record.Version != 2) ||
 		record.Identity == "" || (s.identity != "" && record.Identity != s.identity) || record.CapturedAt.IsZero() {
 		return record, errors.New("invalid directory backup metadata")
+	}
+	if record.Version == 2 {
+		if record.Artifacts == nil {
+			return record, errors.New("directory backup metadata is missing its artifact list")
+		}
+		seen := make(map[string]bool)
+		for _, item := range record.Artifacts {
+			_, duplicate := seen[item.Path]
+			parent := filepath.Dir(item.Path)
+			if !validArtifact(item.Path) || duplicate || (parent != "." && !seen[parent]) {
+				return record, errors.New("invalid directory backup artifact list")
+			}
+			seen[item.Path] = item.Directory
+		}
 	}
 	return record, nil
 }
@@ -36,23 +56,10 @@ func readRecord(path string) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
-// Keep the record with the staged tree until publication is complete. If the
-// process stops after installing the tree, Initialized finishes the update.
-func (s store) finishMetadata() error {
-	journal := filepath.Join(s.current(), captureJournal)
-	raw, err := readRecord(journal)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
+func (s store) currentRecord() (captureRecord, error) {
+	raw, err := repository.ReadCaptureMetadata(s.root)
 	if err != nil {
-		return err
+		return captureRecord{}, err
 	}
-	record, err := s.parseRecord(raw)
-	if err != nil {
-		return err
-	}
-	if err := repository.WriteCaptureMetadata(filepath.Dir(s.root), record.Identity, raw); err != nil {
-		return err
-	}
-	return os.Remove(journal)
+	return s.parseRecord(raw)
 }

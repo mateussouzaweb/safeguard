@@ -1,6 +1,7 @@
 package directory
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -15,7 +16,7 @@ func newStore(t *testing.T) store {
 	t.Helper()
 	output := t.TempDir()
 	testsupport.WriteFile(t, filepath.Join(output, repository.SafeguardFile), `{"identity":"test:project","namespace":"test"}`)
-	return store{root: filepath.Join(output, "repository"), identity: testIdentity}
+	return store{root: output, identity: testIdentity}
 }
 
 func TestCaptureReplacesCurrentBackup(t *testing.T) {
@@ -25,10 +26,10 @@ func TestCaptureReplacesCurrentBackup(t *testing.T) {
 		t.Fatalf("new storage initialized = %v, %v", initialized, err)
 	}
 
-	unrelated := filepath.Join(filepath.Dir(root), "unrelated.txt")
+	unrelated := filepath.Join(root, "unrelated.txt")
 	testsupport.WriteFile(t, unrelated, "keep")
 	capture(t, backup, "first")
-	checkData(t, filepath.Dir(root), "first")
+	checkData(t, root, "first")
 	stage, err := backup.StageCapture()
 	if err != nil {
 		t.Fatal(err)
@@ -40,16 +41,17 @@ func TestCaptureReplacesCurrentBackup(t *testing.T) {
 	if err := backup.Capture(stage, repository.RetainNone); err == nil {
 		t.Fatal("capture published an unsupported artifact")
 	}
-	checkData(t, backup.current(), "first")
+	checkData(t, backup.root, "first")
 
 	capture(t, backup, "second")
-	checkData(t, filepath.Dir(root), "second")
+	checkData(t, root, "second")
 	if got, err := os.ReadFile(unrelated); err != nil || string(got) != "keep" {
 		t.Fatalf("unrelated file = %q, %v", got, err)
 	}
-	entries, err := os.ReadDir(root)
-	if err != nil || len(entries) != 1 || entries[0].Name() != repository.CurrentBackup {
-		t.Fatalf("expected only the current backup, got %v (%v)", entries, err)
+	for _, name := range []string{"repository", pending, next} {
+		if _, err := os.Lstat(filepath.Join(root, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("unexpected internal path %q: %v", name, err)
+		}
 	}
 
 	snapshots, err := backup.Snapshots()
@@ -67,39 +69,56 @@ func TestCaptureReplacesCurrentBackup(t *testing.T) {
 	checkData(t, destination, "second")
 }
 
-func TestInitializeRestoresPriorBackupAfterInterruptedPublication(t *testing.T) {
+func TestInitializeFinishesInterruptedPublication(t *testing.T) {
 	backup := newStore(t)
-	root := backup.root
 	capture(t, backup, "previous")
-	if _, err := backup.StageCapture(); err != nil {
+	stage := stageBackup(t, backup, "recovered")
+	testsupport.WriteFile(t, filepath.Join(stage, captureJournal),
+		`{"version":2,"identity":"test:project","capturedAt":"2026-12-08T00:00:00Z","artifacts":[{"path":"data"}]}`)
+	if err := os.Rename(stage, filepath.Join(backup.root, next)); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Rename(backup.current(), filepath.Join(root, previous)); err != nil {
-		t.Fatal(err)
-	}
-
 	if initialized, err := backup.Initialized(); err != nil || !initialized {
 		t.Fatalf("interrupted storage initialized = %v, %v", initialized, err)
 	}
-	checkData(t, backup.current(), "previous")
+	checkData(t, backup.root, "recovered")
 }
 
-func TestCaptureRejectsUnrelatedOutputCollision(t *testing.T) {
+func TestCaptureOverwritesUnrelatedOutputCollision(t *testing.T) {
 	backup := newStore(t)
-	output := filepath.Dir(backup.root)
-	testsupport.WriteFile(t, filepath.Join(output, "data"), "unrelated")
-	stage := stageBackup(t, backup, "captured")
-	if err := backup.Capture(stage, repository.RetainNone); err == nil {
-		t.Fatal("capture replaced an unrelated file")
+	testsupport.WriteFile(t, filepath.Join(backup.root, "data"), "unrelated")
+	capture(t, backup, "captured")
+	checkData(t, backup.root, "captured")
+}
+
+func TestInitializeMigratesLegacyBackup(t *testing.T) {
+	backup := newStore(t)
+	legacy := filepath.Join(backup.root, "repository", repository.CurrentBackup)
+	if err := os.MkdirAll(legacy, 0o700); err != nil {
+		t.Fatal(err)
 	}
-	checkData(t, output, "unrelated")
+	testsupport.WriteFile(t, filepath.Join(legacy, "data"), "legacy")
+	raw := []byte(`{"version":1,"identity":"test:project","capturedAt":"2026-12-08T00:00:00Z"}`)
+	if err := repository.WriteCaptureMetadata(backup.root, testIdentity, raw); err != nil {
+		t.Fatal(err)
+	}
+	if initialized, err := backup.Initialized(); err != nil || !initialized {
+		t.Fatalf("legacy storage initialized = %v, %v", initialized, err)
+	}
+	checkData(t, backup.root, "legacy")
+	if _, err := os.Lstat(filepath.Dir(legacy)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("legacy repository still exists: %v", err)
+	}
+	if err := backup.Verify(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestInstallDownloadedPublishesRootArtifacts(t *testing.T) {
 	mirror := newStore(t)
 	capture(t, mirror, "downloaded")
 	backup := newStore(t)
-	output := filepath.Dir(backup.root)
+	output := backup.root
 	if err := backup.InstallDownloaded(mirror.root); err != nil {
 		t.Fatal(err)
 	}

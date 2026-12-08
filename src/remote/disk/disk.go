@@ -59,7 +59,11 @@ func (destination diskRemote) transfer(mirror repository.Mirror, output io.Write
 	if err != nil {
 		return fmt.Errorf("resolve local backup path: %w", err)
 	}
-	if contains(diskPath, local) || contains(local, diskPath) {
+	backup, err := filepath.EvalSymlinks(mirror.BackupRoot())
+	if err != nil {
+		return err
+	}
+	if contains(diskPath, backup) || contains(backup, diskPath) {
 		return errors.New("disk remote overlaps the local backup directory")
 	}
 
@@ -81,7 +85,10 @@ func (destination diskRemote) transfer(mirror repository.Mirror, output io.Write
 	for _, file := range mirror.Files {
 		args = append(args, "--filter", "+ /"+file)
 	}
-	args = append(args, "--filter", "- *", "--", source+"/", target+"/")
+	if !mirror.All {
+		args = append(args, "--filter", "- *")
+	}
+	args = append(args, "--", source+"/", target+"/")
 
 	cmd := exec.Command("rsync", args...)
 	cmd.Stdout, cmd.Stderr = output, output

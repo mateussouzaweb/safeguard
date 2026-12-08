@@ -1,6 +1,7 @@
 package directory
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -12,9 +13,41 @@ import (
 	"github.com/mateussouzaweb/safeguard/src/repository"
 )
 
-// Check the entire output before writing anything into the backup folder.
-func (s store) checkOutput(source, old string) error {
-	return s.walkOutput(source, func(relative, target string, input fs.FileInfo) error {
+func validArtifact(name string) bool {
+	if !filepath.IsLocal(name) || filepath.Clean(name) != name || name == "." {
+		return false
+	}
+	top, _, _ := strings.Cut(name, string(filepath.Separator))
+	if strings.HasPrefix(top, ".safeguard-") || strings.HasPrefix(top, ".download-") {
+		return false
+	}
+	switch top {
+	case repository.SafeguardFile, ".runner-lock", captureJournal:
+		return false
+	}
+	return true
+}
+
+func (s store) walkArtifacts(root string, record captureRecord, visit func(artifact, string, fs.FileInfo) error) error {
+	for _, item := range record.Artifacts {
+		path := filepath.Join(root, item.Path)
+		info, err := os.Lstat(path)
+		if err != nil {
+			return err
+		}
+		if (item.Directory && !info.IsDir()) || (!item.Directory && !info.Mode().IsRegular()) {
+			return fmt.Errorf("unexpected backup artifact type at %q", path)
+		}
+		if err := visit(item, path, info); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s store) checkOutput(source string, record captureRecord) error {
+	return s.walkArtifacts(source, record, func(item artifact, _ string, _ fs.FileInfo) error {
+		target := filepath.Join(s.root, item.Path)
 		existing, err := os.Lstat(target)
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
@@ -22,65 +55,91 @@ func (s store) checkOutput(source, old string) error {
 		if err != nil {
 			return err
 		}
-		if input.IsDir() && existing.IsDir() {
+		if (item.Directory && existing.IsDir()) || (!item.Directory && existing.Mode().IsRegular()) {
 			return nil
-		}
-		if input.Mode().IsRegular() && existing.Mode().IsRegular() {
-			if os.SameFile(input, existing) {
-				return nil
-			}
-			if old != "" {
-				owned, err := os.Lstat(filepath.Join(old, relative))
-				if err == nil && os.SameFile(owned, existing) {
-					return nil
-				}
-			}
 		}
 		return fmt.Errorf("backup artifact conflicts with existing path %q", target)
 	})
 }
 
-func (s store) writeOutput(source, old string) error {
-	if err := s.checkOutput(source, old); err != nil {
+func (s store) publish(source string, record captureRecord) error {
+	if err := s.checkOutput(source, record); err != nil {
 		return err
 	}
-	temporary := filepath.Join(s.root, link)
-	return s.walkOutput(source, func(relative, target string, input fs.FileInfo) error {
-		if existing, err := os.Lstat(target); err == nil {
-			if input.IsDir() || os.SameFile(input, existing) {
-				return nil
-			}
+	raw, err := json.Marshal(record)
+	if err != nil {
+		return err
+	}
+	temporary := filepath.Join(source, captureJournal+".link")
+	defer os.Remove(temporary)
+	err = s.walkArtifacts(source, record, func(item artifact, path string, _ fs.FileInfo) error {
+		target := filepath.Join(s.root, item.Path)
+		if item.Directory {
+			return os.MkdirAll(target, 0o700)
 		}
-		if input.IsDir() {
-			return os.Mkdir(target, 0o700)
-		}
-		// The internal tree and the visible artifact share the same file data.
-		// Replace each artifact with a rename so readers never see a partial file.
 		if err := os.Remove(temporary); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		if err := os.Link(filepath.Join(source, relative), temporary); err != nil {
+		if err := os.Link(path, temporary); err != nil {
 			return err
 		}
 		return os.Rename(temporary, target)
 	})
+	if err != nil {
+		return err
+	}
+	return repository.WriteCaptureMetadata(s.root, record.Identity, raw)
 }
 
-func (s store) walkOutput(source string, visit func(relative, target string, info fs.FileInfo) error) error {
-	output := filepath.Dir(s.root)
-	return host.WalkPath(source, func(path string, info fs.FileInfo) error {
-		relative, err := filepath.Rel(source, path)
-		if err != nil || relative == "." || relative == captureJournal {
-			return err
+func (s store) copyArtifacts(source, destination string, record captureRecord) error {
+	return s.walkArtifacts(source, record, func(item artifact, path string, _ fs.FileInfo) error {
+		target := filepath.Join(destination, item.Path)
+		if item.Directory {
+			return os.Mkdir(target, 0o700)
 		}
-		top, _, _ := strings.Cut(relative, string(filepath.Separator))
-		if strings.HasPrefix(top, ".download-") {
-			return fmt.Errorf("backup artifact uses reserved path %q", relative)
-		}
-		switch top {
-		case filepath.Base(s.root), repository.SafeguardFile, ".runner-lock", captureJournal:
-			return fmt.Errorf("backup artifact uses reserved path %q", relative)
-		}
-		return visit(relative, filepath.Join(output, relative), info)
+		return host.CopyFile(path, target, false)
 	})
+}
+
+// StageMirror exposes only the captured artifacts to the sync tools.
+func (s store) StageMirror(destination string) error {
+	record, err := s.currentRecord()
+	if err != nil {
+		return err
+	}
+	if err := s.walkArtifacts(s.root, record, func(item artifact, path string, _ fs.FileInfo) error {
+		target := filepath.Join(destination, item.Path)
+		if item.Directory {
+			return os.Mkdir(target, 0o700)
+		}
+		return os.Link(path, target)
+	}); err != nil {
+		return err
+	}
+	return os.Link(filepath.Join(s.root, repository.SafeguardFile), filepath.Join(destination, repository.SafeguardFile))
+}
+
+// PrepareDownload recreates empty directories omitted by object storage.
+func (s store) PrepareDownload() error {
+	record, err := s.currentRecord()
+	if err != nil {
+		return err
+	}
+	for _, item := range record.Artifacts {
+		if !item.Directory {
+			continue
+		}
+		path := filepath.Join(s.root, item.Path)
+		info, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			if err := os.Mkdir(path, 0o700); err != nil {
+				return err
+			}
+		} else if err != nil {
+			return err
+		} else if !info.IsDir() {
+			return fmt.Errorf("unexpected backup artifact type at %q", path)
+		}
+	}
+	return nil
 }

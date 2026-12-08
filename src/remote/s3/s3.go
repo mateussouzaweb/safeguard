@@ -48,8 +48,10 @@ func (destination Remote) transfer(action string, mirror repository.Mirror, outp
 	if destination.AccessKey != "" {
 		envAuth = "--s3-env-auth=false"
 	}
-	args = append(args, "--filter", "- **",
-		"--s3-provider", provider, envAuth, "--s3-no-check-bucket",
+	if !mirror.All {
+		args = append(args, "--filter", "- **")
+	}
+	args = append(args, "--s3-provider", provider, envAuth, "--s3-no-check-bucket",
 		"--s3-region", destination.Region, "--s3-endpoint", destination.Endpoint)
 	if destination.Profile != "" && destination.AccessKey == "" {
 		args = append(args, "--s3-profile", destination.Profile)

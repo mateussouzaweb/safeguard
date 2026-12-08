@@ -15,11 +15,9 @@ import (
 )
 
 const (
+	pending        = ".safeguard-pending"
+	next           = ".safeguard-next"
 	captureJournal = ".capture-pending"
-	pending        = ".pending"
-	next           = ".next"
-	link           = ".link"
-	previous       = ".previous"
 )
 
 type store struct {
@@ -31,61 +29,63 @@ func New(root, _, identity string) repository.Repository {
 }
 
 func (s store) Initialized() (bool, error) {
-	info, err := os.Lstat(s.root)
-	if errors.Is(err, os.ErrNotExist) {
+	source := filepath.Join(s.root, next)
+	raw, err := readRecord(filepath.Join(source, captureJournal))
+	if err == nil {
+		record, err := s.parseRecord(raw)
+		if err != nil {
+			return false, err
+		}
+		if err := s.publish(source, record); err != nil {
+			return false, err
+		}
+		if err := os.RemoveAll(source); err != nil {
+			return false, err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	raw, err = repository.ReadCaptureMetadata(s.root)
+	if errors.Is(err, os.ErrNotExist) || (err == nil && len(raw) == 0) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	if !info.IsDir() {
-		return false, errors.New("directory backup storage must be a real directory")
-	}
-	entries, err := os.ReadDir(s.root)
+	record, err := s.parseRecord(raw)
 	if err != nil {
 		return false, err
 	}
-	var currentExists, previousExists, nextExists bool
-	for _, entry := range entries {
-		if entry.Name() == link && entry.Type().IsRegular() {
-			continue
+	if record.Version == 1 {
+		parent := filepath.Join(s.root, "repository")
+		legacy := filepath.Join(parent, repository.CurrentBackup)
+		for _, path := range []string{parent, legacy} {
+			info, err := os.Lstat(path)
+			if err != nil {
+				return false, err
+			}
+			if !info.IsDir() {
+				return false, fmt.Errorf("legacy directory backup path %q must be a real directory", path)
+			}
 		}
-		if !entry.IsDir() {
-			return false, fmt.Errorf("unexpected entry in directory backup storage: %q", entry.Name())
-		}
-		switch entry.Name() {
-		case repository.CurrentBackup:
-			currentExists = true
-		case previous:
-			previousExists = true
-		case next:
-			nextExists = true
-		case pending:
-		default:
-			return false, fmt.Errorf("unexpected entry in directory backup storage: %q", entry.Name())
-		}
-	}
-	// Restore the prior backup if publication stopped between the two renames.
-	if !currentExists && previousExists {
-		if err := os.Rename(filepath.Join(s.root, previous), s.current()); err != nil {
+		if err := s.install(legacy, record); err != nil {
 			return false, err
 		}
-		currentExists = true
+		if err := os.RemoveAll(legacy); err != nil {
+			return false, err
+		}
+		if entries, err := os.ReadDir(parent); err == nil && len(entries) == 0 {
+			if err := os.Remove(parent); err != nil {
+				return false, err
+			}
+		}
 	}
-	if nextExists {
-		return true, s.publish(currentExists)
-	}
-	if currentExists {
-		return true, s.finishMetadata()
-	}
-	return false, nil
+	return true, nil
 }
 
 func (s store) Initialize() error {
-	if _, err := s.Initialized(); err != nil {
-		return err
-	}
-	return os.MkdirAll(s.root, 0o700)
+	_, err := s.Initialized()
+	return err
 }
 
 func (s store) StageCapture() (string, error) {
@@ -106,102 +106,76 @@ func (s store) Capture(source string, policy repository.RetentionPolicy) error {
 	if source != filepath.Join(s.root, pending) {
 		return errors.New("directory backup must be captured into its staging directory")
 	}
-	raw, err := json.Marshal(captureRecord{Version: 1, Identity: s.identity, CapturedAt: time.Now().UTC()})
-	if err != nil {
-		return err
-	}
-	file, err := os.OpenFile(filepath.Join(source, captureJournal), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	_, writeErr := file.Write(raw)
-	if err := errors.Join(writeErr, file.Close()); err != nil {
-		return err
-	}
-	initialized, err := s.Initialized()
-	if err != nil {
-		return err
-	}
-	return s.install(source, initialized)
+	return s.install(source, captureRecord{Identity: s.identity, CapturedAt: time.Now().UTC()})
 }
 
-func (s store) InstallDownloaded(directory string) error {
-	source := filepath.Join(directory, repository.CurrentBackup)
-	raw, err := repository.ReadCaptureMetadata(filepath.Dir(directory))
+func (s store) InstallDownloaded(source string) error {
+	raw, err := repository.ReadCaptureMetadata(source)
 	if err != nil {
 		return err
 	}
-	if _, err := s.parseRecord(raw); err != nil {
+	record, err := s.parseRecord(raw)
+	if err != nil {
+		return err
+	}
+	if err := s.checkOutput(source, record); err != nil {
+		return err
+	}
+	stage, err := s.StageCapture()
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(stage)
+	if err := s.copyArtifacts(source, stage, record); err != nil {
+		return err
+	}
+	return s.install(stage, record)
+}
+
+func (s store) install(source string, record captureRecord) error {
+	record.Version = 2
+	record.Artifacts = make([]artifact, 0)
+	err := host.WalkPath(source, func(path string, info fs.FileInfo) error {
+		name, err := filepath.Rel(source, path)
+		if err != nil || name == "." {
+			return err
+		}
+		if !validArtifact(name) {
+			return fmt.Errorf("backup artifact uses reserved path %q", name)
+		}
+		record.Artifacts = append(record.Artifacts, artifact{Path: name, Directory: info.IsDir()})
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if err := s.checkOutput(source, record); err != nil {
+		return err
+	}
+	if source != filepath.Join(s.root, pending) {
+		return s.publish(source, record)
+	}
+
+	raw, err := json.Marshal(record)
+	if err != nil {
 		return err
 	}
 	if err := os.WriteFile(filepath.Join(source, captureJournal), raw, 0o600); err != nil {
 		return err
 	}
-	if err := s.checkOutput(source, ""); err != nil {
-		return err
-	}
-	if err := os.Mkdir(s.root, 0o700); err != nil {
-		return err
-	}
-	return s.install(source, false)
-}
-
-func (s store) install(source string, initialized bool) error {
-	old := ""
-	if initialized {
-		old = s.current()
-	}
-	if err := s.checkOutput(source, old); err != nil {
-		return err
-	}
 	if err := os.Rename(source, filepath.Join(s.root, next)); err != nil {
 		return err
 	}
-	return s.publish(initialized)
-}
-
-func (s store) publish(initialized bool) error {
-	source := filepath.Join(s.root, next)
-	old := ""
-	if initialized {
-		old = s.current()
-	}
-	if err := s.writeOutput(source, old); err != nil {
-		return err
-	}
-
-	oldPath := filepath.Join(s.root, previous)
-	if err := os.RemoveAll(oldPath); err != nil {
-		return err
-	}
-	if initialized {
-		if err := os.Rename(old, oldPath); err != nil {
-			return err
-		}
-	}
-	if err := os.Rename(source, s.current()); err != nil {
-		if initialized {
-			return errors.Join(err, os.Rename(oldPath, old))
-		}
-		return err
-	}
-	if err := s.finishMetadata(); err != nil {
-		return err
-	}
-	return os.RemoveAll(oldPath)
-}
-
-func (s store) current() string {
-	return filepath.Join(s.root, repository.CurrentBackup)
+	return s.Initialize()
 }
 
 func (s store) Verify() error {
-	_, err := s.inspect(s.current())
+	_, err := s.Inspect(repository.CurrentBackup)
 	return err
 }
 
 func (s store) Snapshots() ([]repository.SnapshotEntry, error) {
-	info, err := s.inspect(s.current())
+	info, err := s.Inspect(repository.CurrentBackup)
 	if err != nil {
 		return nil, err
 	}
@@ -209,23 +183,19 @@ func (s store) Snapshots() ([]repository.SnapshotEntry, error) {
 }
 
 func (s store) Inspect(id string) (repository.SnapshotInspection, error) {
-	if id != repository.CurrentBackup {
-		return repository.SnapshotInspection{}, errors.New("directory storage only supports the current backup")
-	}
-	return s.inspect(s.current())
-}
-
-func (s store) inspect(root string) (repository.SnapshotInspection, error) {
 	var report repository.SnapshotInspection
+	if id != repository.CurrentBackup {
+		return report, errors.New("directory storage only supports the current backup")
+	}
+	record, err := s.currentRecord()
+	if err != nil {
+		return report, err
+	}
 	var files, size uint64
-	err := host.WalkPath(root, func(path string, info fs.FileInfo) error {
-		relative, err := filepath.Rel(root, path)
-		if err != nil || relative == "." || relative == captureJournal {
-			return err
-		}
+	err = s.walkArtifacts(s.root, record, func(item artifact, path string, info fs.FileInfo) error {
 		modified := info.ModTime()
 		entry := repository.InspectedFile{
-			Type: "dir", Path: filepath.ToSlash(relative),
+			Type: "dir", Path: filepath.ToSlash(item.Path),
 			Permissions: info.Mode().String(), Modified: &modified,
 		}
 		if stat, ok := info.Sys().(*syscall.Stat_t); ok {
@@ -244,14 +214,6 @@ func (s store) inspect(root string) (repository.SnapshotInspection, error) {
 	if err != nil {
 		return report, err
 	}
-	raw, err := repository.ReadCaptureMetadata(filepath.Dir(s.root))
-	if err != nil {
-		return report, err
-	}
-	record, err := s.parseRecord(raw)
-	if err != nil {
-		return report, err
-	}
 	report.Snapshot = repository.SnapshotEntry{
 		ID: repository.CurrentBackup, Time: &record.CapturedAt,
 		Summary: &repository.SnapshotSummary{TotalFiles: &files, TotalBytes: &size},
@@ -261,12 +223,16 @@ func (s store) inspect(root string) (repository.SnapshotInspection, error) {
 }
 
 func (s store) Restore(id, destination string) error {
-	if _, err := s.Inspect(id); err != nil {
+	if id != repository.CurrentBackup {
+		return errors.New("directory storage only supports the current backup")
+	}
+	record, err := s.currentRecord()
+	if err != nil {
 		return err
 	}
-	return host.CopyPath(s.current(), destination)
+	return s.copyArtifacts(s.root, destination, record)
 }
 
-func (s store) TransientPaths() (files, directories []string) {
-	return []string{link}, []string{pending, previous, next}
+func (s store) TransientPaths() ([]string, []string) {
+	return nil, nil
 }

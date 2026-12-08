@@ -1,6 +1,9 @@
 package repository
 
-import "path/filepath"
+import (
+	"os"
+	"path/filepath"
+)
 
 const (
 	repositoryDirectory = "repository"
@@ -9,7 +12,23 @@ const (
 // Mirror describes the selected paths to transfer relative to Root.
 type Mirror struct {
 	Root                                                   string
+	All                                                    bool
+	workspace                                              string
 	Files, Directories, ExcludedFiles, ExcludedDirectories []string
+}
+
+// BackupRoot is the workspace path used for overlap checks.
+func (mirror Mirror) BackupRoot() string {
+	if mirror.workspace != "" {
+		return mirror.workspace
+	}
+	return mirror.Root
+}
+
+func (mirror Mirror) Close() {
+	if mirror.workspace != "" {
+		_ = os.RemoveAll(mirror.Root)
+	}
 }
 
 func describeMirror(root string, repo Repository) Mirror {

@@ -56,6 +56,9 @@ type Session struct {
 
 func (workspace *Workspace) Open(config Config, creating bool, input io.Reader, prompts io.Writer) (Session, error) {
 	directory := workspace.repositoryPath()
+	if config.Type == DirectoryType {
+		directory = workspace.dir
+	}
 	repo := config.Open(directory, "", "")
 	if !creating {
 		initialized, err := repo.Initialized()
@@ -84,6 +87,18 @@ func (session Session) Close() {
 
 // MirrorSource returns the files and directories needed to restore a workspace.
 func (workspace *Workspace) MirrorSource(repo Repository) (Mirror, error) {
+	if flat, ok := repo.(interface{ StageMirror(string) error }); ok {
+		stage, err := os.MkdirTemp(workspace.dir, ".safeguard-mirror-")
+		if err != nil {
+			return Mirror{}, err
+		}
+		mirror := Mirror{Root: stage, All: true, workspace: workspace.dir}
+		if err := flat.StageMirror(stage); err != nil {
+			mirror.Close()
+			return Mirror{}, err
+		}
+		return mirror, nil
+	}
 	if info, err := os.Lstat(workspace.repositoryPath()); err != nil || !info.IsDir() {
 		return Mirror{}, errors.New("sync requires a local repository directory")
 	}

@@ -17,19 +17,36 @@ func (workspace *Workspace) Import(config Config, input io.Reader, prompts io.Wr
 	backup := workspace.dir
 	directory := workspace.repositoryPath()
 
-	if _, err := os.Lstat(directory); err == nil {
+	if config.Type == DirectoryType {
+		directory = backup
+		initialized, err := config.Open(directory, passwordFile, "").Initialized()
+		if err != nil {
+			return err
+		}
+		if initialized {
+			return errors.New("download requires a project without an existing local backup")
+		}
+	} else if _, err := os.Lstat(directory); err == nil {
 		return errors.New("download requires a project without an existing local repository")
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+
 	stage, err := os.MkdirTemp(backup, ".download-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(stage)
 	stagedDirectory := filepath.Join(stage, repositoryDirectory)
+	if config.Type == DirectoryType {
+		stagedDirectory = stage
+	}
 	stagedRepo := config.Open(stagedDirectory, passwordFile, "")
-	if err := fetch(describeMirror(stage, stagedRepo)); err != nil {
+	mirror := describeMirror(stage, stagedRepo)
+	if config.Type == DirectoryType {
+		mirror = Mirror{Root: stage, All: true}
+	}
+	if err := fetch(mirror); err != nil {
 		return err
 	}
 	initialized, err := stagedRepo.Initialized()
@@ -44,6 +61,11 @@ func (workspace *Workspace) Import(config Config, input io.Reader, prompts io.Wr
 		return err
 	}
 	stagedRepo = config.Open(stagedDirectory, passwordFile, settings.Identity)
+	if downloaded, ok := stagedRepo.(interface{ PrepareDownload() error }); ok {
+		if err := downloaded.PrepareDownload(); err != nil {
+			return err
+		}
+	}
 	if err := stagedRepo.Verify(); err != nil {
 		return err
 	}
@@ -58,7 +80,15 @@ func (workspace *Workspace) Import(config Config, input io.Reader, prompts io.Wr
 	// Install the identity first so a visible repository always has its metadata.
 	// If an earlier install stopped there, reuse the same identity on retry.
 	metadata := filepath.Join(backup, SafeguardFile)
-	err = os.Link(filepath.Join(stage, SafeguardFile), metadata)
+	if config.Type == DirectoryType {
+		if _, err = os.Lstat(metadata); errors.Is(err, os.ErrNotExist) {
+			err = writeIdentity(metadata, settings)
+		} else if err == nil {
+			err = os.ErrExist
+		}
+	} else {
+		err = os.Link(filepath.Join(stage, SafeguardFile), metadata)
+	}
 	if errors.Is(err, os.ErrExist) {
 		if info, err := os.Lstat(metadata); err != nil || !info.Mode().IsRegular() {
 			return errors.New("download requires a regular safeguard.json file")
