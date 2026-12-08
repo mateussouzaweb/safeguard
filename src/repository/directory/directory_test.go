@@ -67,7 +67,7 @@ func TestCaptureReplacesCurrentBackup(t *testing.T) {
 	checkData(t, destination, "second")
 }
 
-func TestInitializedRecoversInterruptedPublication(t *testing.T) {
+func TestInitializeRestoresPriorBackupAfterInterruptedPublication(t *testing.T) {
 	backup := newStore(t)
 	root := backup.root
 	capture(t, backup, "previous")

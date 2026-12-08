@@ -152,8 +152,8 @@ func fakeDocker(mode string, args []string) error {
 	switch mode {
 	case "operations":
 		return fakeDockerOperations(command)
-	case "recovery":
-		return fakeDockerRecovery(command)
+	case "restore":
+		return fakeDockerRestore(command)
 	default:
 		return fmt.Errorf("unexpected Docker arguments: %q", args)
 	}
@@ -222,7 +222,7 @@ func checkCommandInput(expected string) error {
 	}
 	return nil
 }
-func fakeDockerRecovery(command string) error {
+func fakeDockerRestore(command string) error {
 	switch command {
 	case "compose exec -T db dump":
 		_, err := io.WriteString(os.Stdout, "data")

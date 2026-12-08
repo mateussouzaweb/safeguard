@@ -33,16 +33,16 @@ func Capture(source string, backup Operation, session repository.Session, policy
 	return repo.Capture(temporary, policy)
 }
 
-func Restore(source, id, destinationPath string, recovery Operation, session repository.Session, output io.Writer, confirm ConfirmRestore) error {
+func Restore(source, id, destinationPath string, operation Operation, session repository.Session, output io.Writer, confirm ConfirmRestore) error {
 	destination, err := host.RealPath(destinationPath)
 	if err != nil {
 		return err
 	}
 	inPlace := source == destination
 	if !inPlace && (host.ContainsPath(source, destination) || host.ContainsPath(destination, source)) {
-		return errors.New("recovery destination overlaps source")
+		return errors.New("restore destination overlaps source")
 	}
-	recovery.Steps, err = approveRestore(id, destination, inPlace, recovery.Steps, confirm)
+	operation.Steps, err = approveRestore(id, destination, inPlace, operation.Steps, confirm)
 	if err != nil {
 		return err
 	}
@@ -59,8 +59,8 @@ func Restore(source, id, destinationPath string, recovery Operation, session rep
 	if err := session.Repository.Restore(id, temporary); err != nil {
 		return err
 	}
-	if err := ValidateRestoreArtifacts(recovery.Steps, temporary); err != nil {
+	if err := ValidateRestoreArtifacts(operation.Steps, temporary); err != nil {
 		return err
 	}
-	return ExecuteSteps(recovery.Steps, destination, temporary, "restore", output)
+	return ExecuteSteps(operation.Steps, destination, temporary, "restore", output)
 }

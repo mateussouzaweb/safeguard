@@ -43,15 +43,15 @@ func (f runnerFixture) definitions(t *testing.T, capture, restore string) {
 }
 
 func (f runnerFixture) run(output *bytes.Buffer, action string, args ...string) error {
-	return runWithInput(append([]string{action, "--project", f.project}, args...), strings.NewReader("fixture password\n"), output, io.Discard, approveRecovery)
+	return runWithInput(append([]string{action, "--project", f.project}, args...), strings.NewReader("fixture password\n"), output, io.Discard, approveRestore)
 }
 
-func approveRecovery(string, bool) (bool, error) { return true, nil }
+func approveRestore(string, bool) (bool, error) { return true, nil }
 
 func TestRunnerHostFileWithoutDocker(t *testing.T) {
 	f := newRunnerFixture(t)
 	f.definitions(t, "{id: data, action: copy, path: source.txt, artifact: data, direction: capture}",
-		"{id: data, action: copy, path: recovered.txt, artifact: data, direction: restore}")
+		"{id: data, action: copy, path: restored.txt, artifact: data, direction: restore}")
 	testsupport.WriteFile(t, filepath.Join(f.project, "source.txt"), "service data")
 	t.Setenv("PATH", f.bin)
 	var output bytes.Buffer
@@ -88,16 +88,16 @@ func TestRunnerHostFileWithoutDocker(t *testing.T) {
 		entry.Summary.TotalBytes == nil || *entry.Summary.TotalBytes != 1024 {
 		t.Fatalf("missing snapshot metadata in %s", output.String())
 	}
-	recovered := filepath.Join(f.destination, "recovered.txt")
+	restored := filepath.Join(f.destination, "restored.txt")
 	nested := testsupport.Dir(t, f.project, "nested")
-	testsupport.RequireError(t, f.run(&output, "restore", "--snapshot", f.id, "--destination", nested), "recovery destination overlaps source")
-	testsupport.RequireMissing(t, recovered)
+	testsupport.RequireError(t, f.run(&output, "restore", "--snapshot", f.id, "--destination", nested), "restore destination overlaps source")
+	testsupport.RequireMissing(t, restored)
 	output.Reset()
 	if err := f.run(&output, "restore", "--snapshot", f.id, "--destination", f.destination); err != nil {
 		t.Fatal(err)
 	}
 	checkOperationLogs(t, output.String(), "restore", f.project, "data", "completed", "finished")
-	if raw, err := os.ReadFile(recovered); err != nil || string(raw) != "service data" {
+	if raw, err := os.ReadFile(restored); err != nil || string(raw) != "service data" {
 		t.Fatalf("restored %q: %v", raw, err)
 	}
 }
@@ -160,7 +160,7 @@ file  -rw-r--r--   1000  1000  1.024      2026-01-01T00:00:00Z  "/artifacts/data
 func TestRunnerLogsFailedBackupStep(t *testing.T) {
 	f := newRunnerFixture(t)
 	f.definitions(t, "{id: missing, action: copy, path: missing.txt, artifact: data, direction: capture}",
-		"{id: data, action: copy, path: recovered.txt, artifact: data, direction: restore}")
+		"{id: data, action: copy, path: restored.txt, artifact: data, direction: restore}")
 	var output bytes.Buffer
 	testsupport.RequireError(t, f.run(&output, "backup"), `step "missing"`)
 	checkOperationLogs(t, output.String(), "backup", f.project, "missing", "failed", "failed")
@@ -192,7 +192,7 @@ func checkOperationLogs(t *testing.T, output, job, project, id, stepOutcome, out
 	}
 }
 
-func TestInPlaceRecovery(t *testing.T) {
+func TestInPlaceRestore(t *testing.T) {
 	f := newRunnerFixture(t)
 	f.definitions(t, "{id: capture, action: copy, path: app.conf, artifact: config, direction: capture}",
 		"{id: restore, action: copy, path: app.conf, artifact: config, direction: restore, replace: true}")
@@ -201,7 +201,7 @@ func TestInPlaceRecovery(t *testing.T) {
 	var output bytes.Buffer
 	t.Chdir(f.project)
 	run := func(args ...string) error {
-		return runWithInput(args, strings.NewReader("fixture password\n"), &output, io.Discard, approveRecovery)
+		return runWithInput(args, strings.NewReader("fixture password\n"), &output, io.Discard, approveRestore)
 	}
 	if err := run("backup"); err != nil {
 		t.Fatal(err)
@@ -212,7 +212,7 @@ func TestInPlaceRecovery(t *testing.T) {
 	testsupport.WriteFile(t, filename, "current")
 	args := []string{"restore", "--snapshot", f.id}
 	confirm := func(prompt string, allowSkip bool) (bool, error) {
-		for _, text := range []string{"In-place recovery", "overwrite", "completed changes remain", f.project, f.id} {
+		for _, text := range []string{"In-place restore", "overwrite", "completed changes remain", f.project, f.id} {
 			if !strings.Contains(prompt, text) {
 				t.Errorf("in-place prompt missing %q: %s", text, prompt)
 			}
@@ -231,7 +231,7 @@ func TestInPlaceRecovery(t *testing.T) {
 	}
 }
 
-func TestRecoveryRequiresConfirmation(t *testing.T) {
+func TestRestoreRequiresConfirmation(t *testing.T) {
 	f := newRunnerFixture(t)
 	f.definitions(t, "{id: capture, action: copy, path: source.txt, artifact: data, direction: capture}",
 		"{id: first, action: copy, path: first.txt, artifact: data, direction: restore}\n    - {id: second, action: copy, path: second.txt, artifact: data, direction: restore}")
@@ -243,21 +243,21 @@ func TestRecoveryRequiresConfirmation(t *testing.T) {
 	first := filepath.Join(f.destination, "first.txt")
 	second := filepath.Join(f.destination, "second.txt")
 	t.Setenv("TEST_RESTIC_COMMANDS", f.log)
-	recover := func(responses string) error {
+	runRestore := func(responses string) error {
 		output.Reset()
 		confirm := operations.ConfirmationFrom(strings.NewReader(responses), &output)
 		args := []string{"restore", "--project", f.project, "--snapshot", f.id, "--destination", f.destination}
 		return runWithInput(args, strings.NewReader("fixture password\n"), &output, io.Discard, confirm)
 	}
 
-	testsupport.RequireError(t, recover("no\n"), "confirmation declined")
-	testsupport.RequireError(t, recover("skip\n"), "confirmation declined")
+	testsupport.RequireError(t, runRestore("no\n"), "confirmation declined")
+	testsupport.RequireError(t, runRestore("skip\n"), "confirmation declined")
 	testsupport.RequireMissing(t, f.log)
-	testsupport.RequireError(t, recover("yes\n"), `step "first"`)
-	testsupport.RequireError(t, recover("y\nno\n"), `step "first"`)
+	testsupport.RequireError(t, runRestore("yes\n"), `step "first"`)
+	testsupport.RequireError(t, runRestore("y\nno\n"), `step "first"`)
 	testsupport.RequireMissing(t, first)
 	testsupport.RequireMissing(t, second)
-	testsupport.RequireError(t, recover("Y\nYes\nno\n"), `step "second"`)
+	testsupport.RequireError(t, runRestore("Y\nYes\nno\n"), `step "second"`)
 	testsupport.RequireMissing(t, first)
 	testsupport.RequireMissing(t, second)
 	testsupport.RequireMissing(t, f.log)
@@ -272,7 +272,7 @@ func TestRecoveryRequiresConfirmation(t *testing.T) {
 			t.Errorf("missing %q in confirmation prompts: %s", expected, &output)
 		}
 	}
-	if err := recover("yes\nyes\nyes\n"); err != nil {
+	if err := runRestore("yes\nyes\nyes\n"); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Count(output.String(), stepInstructions) != 1 {
@@ -291,7 +291,7 @@ func TestRecoveryRequiresConfirmation(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := recover("yes\nskip\nyes\n"); err != nil {
+	if err := runRestore("yes\nskip\nyes\n"); err != nil {
 		t.Fatal(err)
 	}
 	testsupport.RequireMissing(t, first)
@@ -300,11 +300,11 @@ func TestRecoveryRequiresConfirmation(t *testing.T) {
 	}
 }
 
-func TestRunnerComposeRecovery(t *testing.T) {
+func TestRunnerComposeRestore(t *testing.T) {
 	f := newRunnerFixture(t)
 	f.definitions(t, "{id: data, context: compose, action: exec, service: db, command: [dump], output: dump}",
 		"{id: data, context: compose, action: exec, service: db, command: [restore], input: dump}")
-	testsupport.InstallCommand(t, f.bin, "docker", "recovery")
+	testsupport.InstallCommand(t, f.bin, "docker", "restore")
 	var output bytes.Buffer
 	if err := f.run(&output, "backup"); err != nil {
 		t.Fatal(err)
@@ -382,7 +382,7 @@ func TestRunnerRepositoryConfig(t *testing.T) {
 	testsupport.WriteFile(t, configPath, strings.Replace(string(configBefore),
 		"retention: all", "retention: daily-weekly\n  password: fixture secret", 1))
 	var output, prompts bytes.Buffer
-	if err := runWithInput([]string{"backup", "--project", f.project}, strings.NewReader(""), &output, &prompts, approveRecovery); err != nil {
+	if err := runWithInput([]string{"backup", "--project", f.project}, strings.NewReader(""), &output, &prompts, approveRestore); err != nil {
 		t.Fatal(err)
 	}
 	if prompts.Len() != 0 {
@@ -399,7 +399,7 @@ func TestRunnerRepositoryConfig(t *testing.T) {
 	t.Setenv("TEST_EXPECT_PASSWORD", "stdin secret")
 	testsupport.WriteFile(t, configPath, string(configBefore))
 	output.Reset()
-	if err := runWithInput([]string{"list", "--project", f.project, "--json"}, strings.NewReader("stdin secret\nignored\n"), &output, &prompts, approveRecovery); err != nil {
+	if err := runWithInput([]string{"list", "--project", f.project, "--json"}, strings.NewReader("stdin secret\nignored\n"), &output, &prompts, approveRestore); err != nil {
 		t.Fatal(err)
 	}
 	if got := prompts.String(); got != "Enter backup repository password: " {
@@ -409,7 +409,7 @@ func TestRunnerRepositoryConfig(t *testing.T) {
 		t.Fatalf("missing snapshot ID in %q", output.String())
 	}
 	restoreArgs := []string{"restore", "--project", f.project, "--snapshot", f.id, "--destination", f.destination}
-	if err := runWithInput(restoreArgs, strings.NewReader("stdin secret\n"), &output, io.Discard, approveRecovery); err != nil {
+	if err := runWithInput(restoreArgs, strings.NewReader("stdin secret\n"), &output, io.Discard, approveRestore); err != nil {
 		t.Fatal(err)
 	}
 	if raw, err := os.ReadFile(filepath.Join(f.destination, "data")); err != nil || string(raw) != "fixture" {
@@ -512,9 +512,9 @@ func TestRunnerDownloadThenRestore(t *testing.T) {
 	if err := f.run(&output, "backup"); err != nil {
 		t.Fatal(err)
 	}
-	recovery := testsupport.Dir(t, filepath.Dir(f.project), "replacement-host")
-	recoveryPath := filepath.Join(filepath.Dir(f.project), "recovered-backups")
-	testsupport.WriteFile(t, filepath.Join(recovery, "safeguard.yml"), withBackupPath(recoveryPath)+`remotes:
+	replacementProject := testsupport.Dir(t, filepath.Dir(f.project), "replacement-host")
+	downloadPath := filepath.Join(filepath.Dir(f.project), "downloaded-backups")
+	testsupport.WriteFile(t, filepath.Join(replacementProject, "safeguard.yml"), withBackupPath(downloadPath)+`remotes:
   - id: primary
     type: s3
     bucket: other-backups
@@ -534,13 +534,13 @@ cp -R "$TEST_OFFSITE/repository" "$TEST_OFFSITE/safeguard.json" "$3"
 	if err := os.Chmod(fake, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	f.project = recovery
+	f.project = replacementProject
 	testsupport.RequireError(t, f.run(&output, "download"), "select a remote with --remote (primary, secondary)")
 	testsupport.RequireError(t, f.run(&output, "download", "--remote", "missing"), `unknown remote "missing"`)
 	t.Setenv("RESTIC_TEST_FAIL", "yes")
 	testsupport.RequireError(t, f.run(&output, "download", "--remote", "secondary"), "restic check failed")
-	testsupport.RequireMissing(t, filepath.Join(recoveryPath, "repository"))
-	testsupport.RequireMissing(t, filepath.Join(recoveryPath, "safeguard.json"))
+	testsupport.RequireMissing(t, filepath.Join(downloadPath, "repository"))
+	testsupport.RequireMissing(t, filepath.Join(downloadPath, "safeguard.json"))
 
 	t.Setenv("RESTIC_TEST_FAIL", "")
 	if err := f.run(&output, "download", "--remote", "secondary"); err != nil {
@@ -550,8 +550,8 @@ cp -R "$TEST_OFFSITE/repository" "$TEST_OFFSITE/safeguard.json" "$3"
 	if err := f.run(&output, "restore", "--snapshot", f.id); err != nil {
 		t.Fatal(err)
 	}
-	testsupport.RequireMissing(t, filepath.Join(recovery, "backups"))
-	if raw, err := os.ReadFile(filepath.Join(recovery, "data")); err != nil || string(raw) != "off-site data" {
+	testsupport.RequireMissing(t, filepath.Join(replacementProject, "backups"))
+	if raw, err := os.ReadFile(filepath.Join(replacementProject, "data")); err != nil || string(raw) != "off-site data" {
 		t.Fatalf("restored %q: %v", raw, err)
 	}
 }

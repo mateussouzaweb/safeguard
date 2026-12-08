@@ -24,7 +24,7 @@ repository:
   retention: all
   password: '${SAFEGUARD_TEST_PASSWORD}-$${literal}'
 backup: {limitations: [], steps: [{id: data, action: copy, path: source.txt, artifact: data, direction: capture}]}
-restore: {limitations: [], steps: [{id: data, action: copy, path: recovered.txt, artifact: data, direction: restore}]}
+restore: {limitations: [], steps: [{id: data, action: copy, path: restored.txt, artifact: data, direction: restore}]}
 remotes:
   - id: primary
     type: s3
@@ -49,7 +49,7 @@ remotes:
 func TestConfigurationDocumentValidation(t *testing.T) {
 	const base = "version: 1.0\nrepository: {type: borg, namespace: example, retention: all, path: backups}\n" +
 		"backup: {limitations: [], steps: [{id: data, action: copy, path: source.txt, artifact: data, direction: capture}]}\n" +
-		"restore: {limitations: [], steps: [{id: data, action: copy, path: recovered.txt, artifact: data, direction: restore}]}\n"
+		"restore: {limitations: [], steps: [{id: data, action: copy, path: restored.txt, artifact: data, direction: restore}]}\n"
 	for _, tc := range []struct{ name, source, wantError string }{
 		{"registered providers", base + "remotes: [{id: disk, type: disk, path: '/mnt/backup'}]", ""},
 		{"missing repository type", strings.Replace(base, "type: borg, ", "", 1), "repository.type is required"},
@@ -80,7 +80,7 @@ func TestRunReportsInvalidProjectConfiguration(t *testing.T) {
 	testsupport.RequireError(t, Run([]string{"list", "--project", root}, io.Discard), "safeguard.yml")
 
 	const backup = "backup: {limitations: [], steps: [{id: data, action: copy, path: source.txt, artifact: data, direction: capture}]}\n"
-	const restore = "restore: {limitations: [], steps: [{id: data, action: copy, path: recovered.txt, artifact: data, direction: restore}]}\n"
+	const restore = "restore: {limitations: [], steps: [{id: data, action: copy, path: restored.txt, artifact: data, direction: restore}]}\n"
 	for _, tc := range []struct{ name, source, want string }{
 		{"missing repository", "version: 1\n", "repository is required"},
 		{"invalid backup", "version: 1\nrepository: {type: restic, namespace: example, retention: all, path: backups}\nbackup: null\n", "backup:"},

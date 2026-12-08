@@ -28,7 +28,7 @@ The project defaults to the current directory.
 Commands:
   backup    Capture and verify a backup snapshot.
   sync      Retry uploading the local repository to the configured S3 destination.
-  download  Download and verify the configured S3 repository for local recovery.
+  download  Download and verify the configured S3 repository so you can restore locally.
   list      Show completed snapshots.
   inspect   Show snapshot metadata, restore statistics, and files.
   restore   Restore a snapshot. The destination defaults to the project directory.

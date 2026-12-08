@@ -65,7 +65,7 @@ func ValidateRestoreArtifacts(steps []Step, artifacts string) error {
 		}
 		info, err := os.Stat(filename)
 		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
-			return errors.New("recovery artifact is missing or empty")
+			return errors.New("restore artifact is missing or empty")
 		}
 		if operation.Action == "compress" {
 			if err := host.CheckArchive(filename, false, true); err != nil {

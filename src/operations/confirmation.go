@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-var ErrRestoreDeclined = errors.New("recovery confirmation declined or unavailable")
+var ErrRestoreDeclined = errors.New("restore confirmation declined or unavailable")
 
 // ConfirmRestore asks the caller to confirm a restore or one of its steps.
 type ConfirmRestore func(prompt string, allowSkip bool) (bool, error)
@@ -18,15 +18,15 @@ func approveRestore(id, destination string, inPlace bool, steps []Step, confirm 
 	if confirm == nil {
 		terminal, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
 		if err != nil {
-			return nil, fmt.Errorf("recovery requires an interactive terminal: %w", err)
+			return nil, fmt.Errorf("restore requires an interactive terminal: %w", err)
 		}
 		defer terminal.Close()
 		confirm = ConfirmationFrom(terminal, terminal)
 	}
 	prompt := fmt.Sprintf("Are you sure you want to restore snapshot %q into %q?", id, destination)
 	if inPlace {
-		prompt = "In-place recovery may overwrite project files, change live service data, or interrupt services. " +
-			"If recovery stops or fails, completed changes remain applied.\n" + prompt
+		prompt = "In-place restore may overwrite project files, change live service data, or interrupt services. " +
+			"If restore stops or fails, completed changes remain applied.\n" + prompt
 	}
 	confirmed, err := confirm(prompt, false)
 	if err != nil {

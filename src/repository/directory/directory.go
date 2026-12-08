@@ -65,7 +65,7 @@ func (s store) Initialized() (bool, error) {
 			return false, fmt.Errorf("unexpected entry in directory backup storage: %q", entry.Name())
 		}
 	}
-	// Recover the prior backup if publication stopped between the two renames.
+	// Restore the prior backup if publication stopped between the two renames.
 	if !currentExists && previousExists {
 		if err := os.Rename(filepath.Join(s.root, previous), s.current()); err != nil {
 			return false, err

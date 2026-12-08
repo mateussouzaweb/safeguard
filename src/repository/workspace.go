@@ -82,7 +82,7 @@ func (session Session) Close() {
 	session.cleanup()
 }
 
-// MirrorSource returns the files and directories needed to recover a workspace.
+// MirrorSource returns the files and directories needed to restore a workspace.
 func (workspace *Workspace) MirrorSource(repo Repository) (Mirror, error) {
 	if info, err := os.Lstat(workspace.repositoryPath()); err != nil || !info.IsDir() {
 		return Mirror{}, errors.New("sync requires a local repository directory")

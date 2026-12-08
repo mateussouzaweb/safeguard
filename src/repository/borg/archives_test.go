@@ -32,7 +32,7 @@ case "$1 $2" in
   'extract '*)
     [ "$PWD" = "$SAFEGUARD_BORG_DESTINATION" ] &&
       [ "$2" = "$SAFEGUARD_BORG_LOCATION" ] || exit 8
-    printf '%s\n' 'restored payload' > recovered
+    printf '%s\n' 'restored payload' > restored
     ;;
   *) exit 9 ;;
 esac
@@ -71,16 +71,16 @@ esac
 	destination := testsupport.Dir(t, root, "destination")
 	t.Setenv("SAFEGUARD_BORG_DESTINATION", destination)
 	t.Setenv("SAFEGUARD_BORG_LOCATION", repo.directory+"::"+repo.archivePrefix(false)+suffix)
-	recovered := filepath.Join(destination, "recovered")
+	restored := filepath.Join(destination, "restored")
 	t.Setenv("SAFEGUARD_BORG_BAD_PASSWORD", "yes")
 	testsupport.RequireError(t, repo.Restore(id, destination), "repository authentication failed")
-	testsupport.RequireMissing(t, recovered)
+	testsupport.RequireMissing(t, restored)
 	testsupport.RequireError(t, repo.Restore("short", destination), "does not belong")
 	t.Setenv("SAFEGUARD_BORG_BAD_PASSWORD", "no")
 	if err := repo.Restore(id, destination); err != nil {
 		t.Fatal(err)
 	}
-	if raw, err := os.ReadFile(recovered); err != nil || string(raw) != "restored payload\n" {
+	if raw, err := os.ReadFile(restored); err != nil || string(raw) != "restored payload\n" {
 		t.Fatalf("restored file = %q, %v", raw, err)
 	}
 	_, err = repo.Inspect(strings.Repeat("b", 64))

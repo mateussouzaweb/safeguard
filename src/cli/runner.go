@@ -51,7 +51,7 @@ func runWithInput(args []string, input io.Reader, output, prompts io.Writer, con
 	}
 	if action == "restore" {
 		syntax += " [--destination <path>]"
-		flags.Func("destination", "recovery destination", func(value string) error {
+		flags.Func("destination", "restore destination", func(value string) error {
 			if value == "" {
 				return errors.New("destination path must not be empty")
 			}

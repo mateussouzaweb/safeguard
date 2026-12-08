@@ -30,7 +30,7 @@ func TestRestorePreflightsEveryArtifact(t *testing.T) {
 			root := t.TempDir()
 			source := testsupport.Dir(t, root, "source")
 			target := testsupport.Dir(t, root, "target")
-			recovery := Operation{Steps: []Step{
+			operation := Operation{Steps: []Step{
 				{ID: "first", Context: "project", Action: "copy", Path: "first.txt", Artifact: "first", Direction: "restore"},
 				{ID: "second", Context: "project", Action: "copy", Path: "second.txt", Artifact: "second", Direction: "restore"},
 			}}
@@ -47,7 +47,7 @@ func TestRestorePreflightsEveryArtifact(t *testing.T) {
 				return nil
 			}}}
 			confirm := ConfirmationFrom(strings.NewReader(tc.response), io.Discard)
-			err := Restore(source, "snapshot", target, recovery, session, io.Discard, confirm)
+			err := Restore(source, "snapshot", target, operation, session, io.Discard, confirm)
 			if (staging == "") != (tc.name == "second step declined") {
 				t.Fatalf("unexpected repository restore: staging=%q, error=%v", staging, err)
 			}

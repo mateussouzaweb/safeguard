@@ -24,7 +24,7 @@ func TestBorgCaptureInspectAndRestore(t *testing.T) {
 
 	root := t.TempDir()
 	source := testsupport.Dir(t, root, "source")
-	recovery := testsupport.Dir(t, root, "recovery")
+	destination := testsupport.Dir(t, root, "restore")
 	t.Setenv("BORG_BASE_DIR", testsupport.Dir(t, root, "borg-state"))
 	for _, key := range []string{"BORG_CACHE_DIR", "BORG_CONFIG_DIR", "BORG_SECURITY_DIR"} {
 		t.Setenv(key, testsupport.Dir(t, root, key))
@@ -68,10 +68,10 @@ func TestBorgCaptureInspectAndRestore(t *testing.T) {
 	if err != nil || report.Snapshot.ID != latest.ID || len(report.Files) == 0 {
 		t.Fatalf("wanted latest archive details, got %+v (%v)", report, err)
 	}
-	if err := repo.Restore(latest.ID, recovery); err != nil {
+	if err := repo.Restore(latest.ID, destination); err != nil {
 		t.Fatal(err)
 	}
-	if contents, err := os.ReadFile(filepath.Join(recovery, "example.txt")); err != nil || string(contents) != "payload 4" {
+	if contents, err := os.ReadFile(filepath.Join(destination, "example.txt")); err != nil || string(contents) != "payload 4" {
 		t.Fatalf("wanted latest restored payload, got %q (%v)", contents, err)
 	}
 }

@@ -33,7 +33,7 @@ func TestDiskMirrorsAndDownloadsFiles(t *testing.T) {
 	root := t.TempDir()
 	source := testsupport.Dir(t, root, "source")
 	mirrorDir := testsupport.Dir(t, root, "mirror with spaces")
-	recovered := testsupport.Dir(t, root, "recovered")
+	downloaded := testsupport.Dir(t, root, "downloaded")
 	sourceRepo := testsupport.Dir(t, source, "repository")
 	mirrorRepo := testsupport.Dir(t, mirrorDir, "repository")
 	testsupport.WriteFile(t, filepath.Join(sourceRepo, "data"), "current snapshot")
@@ -59,14 +59,14 @@ func TestDiskMirrorsAndDownloadsFiles(t *testing.T) {
 	}
 
 	testsupport.WriteFile(t, filepath.Join(mirrorRepo, "lock.roster"), "stale remote lock")
-	selection.Root = recovered
+	selection.Root = downloaded
 	if err := remote.Download(selection, io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	testsupport.RequireMissing(t, filepath.Join(recovered, "repository", "lock.roster"))
-	testsupport.RequireMissing(t, filepath.Join(recovered, "unrelated"))
+	testsupport.RequireMissing(t, filepath.Join(downloaded, "repository", "lock.roster"))
+	testsupport.RequireMissing(t, filepath.Join(downloaded, "unrelated"))
 	for path, want := range map[string]string{"repository/data": "current snapshot", "safeguard.json": "identity"} {
-		if data, err := os.ReadFile(filepath.Join(recovered, path)); err != nil || string(data) != want {
+		if data, err := os.ReadFile(filepath.Join(downloaded, path)); err != nil || string(data) != want {
 			t.Fatalf("downloaded %s: %q (%v)", path, data, err)
 		}
 	}

@@ -179,7 +179,7 @@ func CheckArchive(file string, empty, compressed bool) error {
 		}
 		if empty {
 			if err != nil || header.Typeflag != tar.TypeDir || (header.Name != "." && header.Name != "./") {
-				return errors.New("recovery volume must be empty")
+				return errors.New("restore volume must be empty")
 			}
 		} else if err != nil ||
 			(header.Typeflag != tar.TypeReg && header.Typeflag != tar.TypeDir) ||
