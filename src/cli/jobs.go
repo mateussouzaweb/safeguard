@@ -12,7 +12,7 @@ import (
 )
 
 func logOperationStatus(output io.Writer, action, status string) {
-	fmt.Fprintf(output, "%s [%s] %s %s\n", time.Now().Format(time.RFC3339), action, action, status)
+	fmt.Fprintf(output, "%s [%s] %s\n", time.Now().Format(time.RFC3339), action, status)
 }
 
 type jobRequest struct {
@@ -29,16 +29,14 @@ func executeJob(request jobRequest, input io.Reader, output, prompts io.Writer, 
 	if err != nil {
 		return err
 	}
-	if action == "backup" || action == "sync" || action == "download" {
-		logOperationStatus(output, action, "started for "+source)
-	}
-	if action == "backup" || action == "sync" || action == "download" || action == "restore" {
+	logStart := action == "backup" || action == "sync" || action == "download"
+	if logStart || action == "restore" {
 		defer func() {
 			if runErr != nil {
-				logOperationStatus(output, action, "failed")
+				logOperationStatus(output, action, action+" failed")
 				return
 			}
-			logOperationStatus(output, action, "finished")
+			logOperationStatus(output, action, action+" finished")
 		}()
 	}
 	cfg, err := readProjectConfig(source)
@@ -50,6 +48,10 @@ func executeJob(request jobRequest, input io.Reader, output, prompts io.Writer, 
 		return err
 	}
 	defer workspace.Close()
+	if logStart {
+		logOperationStatus(output, action, action+" started for "+source)
+		logOperationStatus(output, action, cfg.Repository.Location())
+	}
 	switch action {
 	case "list":
 		return workspace.List(cfg.Repository, input, output, prompts, request.AsJSON)

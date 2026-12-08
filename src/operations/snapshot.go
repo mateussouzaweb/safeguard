@@ -114,7 +114,11 @@ func Restore(source, id, destinationPath string, recovery Operation, session rep
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(output, "%s [restore] restore started for %s\n", time.Now().Format(time.RFC3339), source)
+	timestamp := time.Now().Format(time.RFC3339)
+	fmt.Fprintf(output, "%s [restore] restore started for %s\n", timestamp, source)
+	if session.Location != "" {
+		fmt.Fprintf(output, "%s [restore] %s\n", timestamp, session.Location)
+	}
 	temporary, err := os.MkdirTemp("", "restore-")
 	if err != nil {
 		return err

@@ -44,14 +44,19 @@ func (workspace *Workspace) Close() error {
 	return workspace.lock.Close()
 }
 
+func (workspace *Workspace) repositoryPath() string {
+	return filepath.Join(workspace.dir, repositoryDirectory)
+}
+
 type Session struct {
 	Repository Repository
 	Identity   string
+	Location   string
 	cleanup    func()
 }
 
 func (workspace *Workspace) Open(config Config, creating bool, input io.Reader, prompts io.Writer) (Session, error) {
-	directory := filepath.Join(workspace.dir, repositoryDirectory)
+	directory := workspace.repositoryPath()
 	repo := config.Open(directory, "", "")
 	if !creating {
 		initialized, err := repo.Initialized()
@@ -71,7 +76,7 @@ func (workspace *Workspace) Open(config Config, creating bool, input io.Reader, 
 		cleanup()
 		return Session{}, err
 	}
-	return Session{config.Open(directory, password, identity.Identity), identity.Identity, cleanup}, nil
+	return Session{Repository: config.Open(directory, password, identity.Identity), Identity: identity.Identity, Location: config.Location(), cleanup: cleanup}, nil
 }
 
 func (session Session) Close() {
@@ -80,7 +85,7 @@ func (session Session) Close() {
 
 // MirrorSource returns the files and directories needed to recover a workspace.
 func (workspace *Workspace) MirrorSource(repo Repository) (Mirror, error) {
-	if info, err := os.Lstat(filepath.Join(workspace.dir, repositoryDirectory)); err != nil || !info.IsDir() {
+	if info, err := os.Lstat(workspace.repositoryPath()); err != nil || !info.IsDir() {
 		return Mirror{}, errors.New("sync requires a local repository directory")
 	}
 	if info, err := os.Lstat(filepath.Join(workspace.dir, identityFilename)); err != nil || !info.Mode().IsRegular() {

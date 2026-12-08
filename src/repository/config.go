@@ -3,6 +3,7 @@ package repository
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -68,6 +69,15 @@ func ParseConfig(node *yaml.Node, providers map[string]Factory) (Config, error) 
 		return settings, fmt.Errorf("unsupported repository.type %q", settings.Type)
 	}
 	return settings, nil
+}
+
+// Location describes the configured repository location for command logs.
+func (config Config) Location() string {
+	path := config.Path
+	if filepath.IsLocal(path) && !strings.HasPrefix(path, "./") {
+		path = "./" + path
+	}
+	return config.Type + " repository at " + path
 }
 
 func (config Config) Open(directory, passwordFile, identity string) Repository {

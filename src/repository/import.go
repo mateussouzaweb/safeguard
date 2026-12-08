@@ -15,7 +15,7 @@ func (workspace *Workspace) Import(config Config, input io.Reader, prompts io.Wr
 	}
 	defer cleanup()
 	backup := workspace.dir
-	directory := filepath.Join(backup, repositoryDirectory)
+	directory := workspace.repositoryPath()
 
 	if _, err := os.Lstat(directory); err == nil {
 		return errors.New("download requires a project without an existing local repository")

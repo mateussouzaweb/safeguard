@@ -173,6 +173,7 @@ func checkOperationLogs(t *testing.T, output, job, project, id, stepOutcome, out
 	stepPrefix := "[" + job + "] step "
 	messages := []string{
 		prefix + "started for " + project,
+		"[" + job + "] restic repository at ./backups",
 		stepPrefix + "started: " + id,
 		stepPrefix + stepOutcome + ": " + id,
 		prefix + outcome,
