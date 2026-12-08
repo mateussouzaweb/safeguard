@@ -2,6 +2,19 @@ package repository
 
 import "time"
 
+const CurrentBackup = "current"
+
+// CaptureStager lets storage prepare a staging directory on its own filesystem.
+type CaptureStager interface {
+	StageCapture() (string, error)
+}
+
+// CaptureMetadataStore stores recovery metadata outside the backup artifacts.
+type CaptureMetadataStore interface {
+	CaptureWithMetadata(source string, policy RetentionPolicy, metadata []byte) error
+	RestoreMetadata() ([]byte, error)
+}
+
 // Repository manages the snapshots stored in a local backup repository.
 type Repository interface {
 	Initialized() (bool, error)
@@ -32,6 +45,7 @@ type SnapshotSummary struct {
 type RetentionPolicy string
 
 const (
+	RetainNone        RetentionPolicy = "none"
 	RetainAll         RetentionPolicy = "all"
 	RetainLastThree   RetentionPolicy = "last-three"
 	RetainDailyWeekly RetentionPolicy = "daily-weekly"

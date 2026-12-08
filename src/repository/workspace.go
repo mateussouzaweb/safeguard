@@ -67,7 +67,7 @@ func (workspace *Workspace) Open(config Config, creating bool, input io.Reader, 
 			return Session{}, ErrNotInitialized
 		}
 	}
-	password, cleanup, err := PasswordFile(input, prompts, config.Password)
+	password, cleanup, err := config.passwordFile(input, prompts)
 	if err != nil {
 		return Session{}, err
 	}
@@ -88,7 +88,7 @@ func (workspace *Workspace) MirrorSource(repo Repository) (Mirror, error) {
 	if info, err := os.Lstat(workspace.repositoryPath()); err != nil || !info.IsDir() {
 		return Mirror{}, errors.New("sync requires a local repository directory")
 	}
-	if info, err := os.Lstat(filepath.Join(workspace.dir, identityFilename)); err != nil || !info.Mode().IsRegular() {
+	if info, err := os.Lstat(filepath.Join(workspace.dir, SafeguardFile)); err != nil || !info.Mode().IsRegular() {
 		return Mirror{}, errors.New("sync requires a regular safeguard.json file")
 	}
 	return describeMirror(workspace.dir, repo), nil

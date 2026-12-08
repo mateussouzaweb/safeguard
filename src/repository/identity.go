@@ -14,15 +14,62 @@ type Identity struct {
 	Namespace string `json:"namespace"`
 }
 
+const SafeguardFile = "safeguard.json"
+
+type safeguardMetadata struct {
+	Identity
+	Capture json.RawMessage `json:"capture,omitempty"`
+}
+
+func ReadCaptureMetadata(root string) (json.RawMessage, error) {
+	metadata, err := readMetadata(filepath.Join(root, SafeguardFile))
+	if err != nil {
+		return nil, err
+	}
+	return metadata.Capture, nil
+}
+
+func WriteCaptureMetadata(root, identity string, capture json.RawMessage) error {
+	filename := filepath.Join(root, SafeguardFile)
+	metadata, err := readMetadata(filename)
+	if err != nil {
+		return err
+	}
+	if identity != metadata.Identity.Identity || !repositoryIdentityPattern.MatchString(identity) {
+		return errors.New("backup metadata identity does not match safeguard.json")
+	}
+	metadata.Capture = capture
+	return writeMetadata(filename, metadata)
+}
+
+func readMetadata(filename string) (safeguardMetadata, error) {
+	var metadata safeguardMetadata
+	info, err := os.Lstat(filename)
+	if err != nil {
+		return metadata, err
+	}
+	if !info.Mode().IsRegular() {
+		return metadata, errors.New("safeguard.json must be a regular file")
+	}
+	raw, err := os.ReadFile(filename)
+	if err != nil {
+		return metadata, err
+	}
+	if err := json.Unmarshal(raw, &metadata); err != nil {
+		return metadata, errors.New("invalid safeguard.json")
+	}
+	return metadata, nil
+}
+
 var repositoryIdentityPattern = regexp.MustCompile(`^([a-zA-Z0-9_.-]+:[a-zA-Z0-9_.-]+|safeguard-[A-Z2-7]{26,})$`)
 
 // LoadIdentity runs under the project lock.
 func LoadIdentity(backup, participant, namespace string, repo Repository, creating bool) (Identity, error) {
-	filename := filepath.Join(backup, identityFilename)
-	raw, err := os.ReadFile(filename)
+	filename := filepath.Join(backup, SafeguardFile)
+	metadata, err := readMetadata(filename)
 	if err == nil {
-		var settings Identity
-		if json.Unmarshal(raw, &settings) != nil || !repositoryIdentityPattern.MatchString(settings.Identity) {
+		settings := metadata.Identity
+		if !repositoryIdentityPattern.MatchString(settings.Identity) {
 			return Identity{}, errors.New("invalid safeguard.json")
 		}
 		if settings.Namespace != "" && settings.Namespace != namespace {
@@ -33,7 +80,8 @@ func LoadIdentity(backup, participant, namespace string, repo Repository, creati
 				return Identity{}, errors.New("repository.namespace does not match the saved repository identity")
 			}
 			settings.Namespace = namespace
-			return settings, writeIdentity(filename, settings)
+			metadata.Identity = settings
+			return settings, writeMetadata(filename, metadata)
 		}
 		return settings, nil
 	}
@@ -59,6 +107,10 @@ func LoadIdentity(backup, participant, namespace string, repo Repository, creati
 }
 
 func writeIdentity(filename string, settings Identity) error {
+	return writeMetadata(filename, safeguardMetadata{Identity: settings})
+}
+
+func writeMetadata(filename string, settings safeguardMetadata) error {
 	file, err := os.CreateTemp(filepath.Dir(filename), ".safeguard-*")
 	if err != nil {
 		return err

@@ -18,6 +18,7 @@ import (
 	"github.com/mateussouzaweb/safeguard/src/remote/s3"
 	"github.com/mateussouzaweb/safeguard/src/repository"
 	"github.com/mateussouzaweb/safeguard/src/repository/borg"
+	"github.com/mateussouzaweb/safeguard/src/repository/directory"
 	"github.com/mateussouzaweb/safeguard/src/repository/restic"
 	"go.yaml.in/yaml/v3"
 )
@@ -56,7 +57,11 @@ func parseConfiguration(source string, lookup envLookup) (projectConfig, error) 
 	if err := resolveCredentialFields(root["repository"], lookup, "password"); err != nil {
 		return projectConfig{}, fmt.Errorf("repository: %w", err)
 	}
-	settings, err := repository.ParseConfig(root["repository"], map[string]repository.Factory{"restic": restic.New, "borg": borg.New})
+	settings, err := repository.ParseConfig(root["repository"], map[string]repository.Factory{
+		repository.BorgType:      borg.New,
+		repository.DirectoryType: directory.New,
+		repository.ResticType:    restic.New,
+	})
 	if err != nil {
 		return projectConfig{}, err
 	}

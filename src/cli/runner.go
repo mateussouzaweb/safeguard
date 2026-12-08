@@ -62,7 +62,7 @@ func runWithInput(args []string, input io.Reader, output, prompts io.Writer, con
 	if err := flags.Parse(args[1:]); err != nil {
 		return fmt.Errorf("%s: %w", syntax, err)
 	}
-	if flags.NArg() != 0 || *project == "" || (flags.Lookup("snapshot") != nil && snapshot == "") {
+	if flags.NArg() != 0 || *project == "" {
 		return errors.New("expected " + syntax)
 	}
 	return executeJob(jobRequest{

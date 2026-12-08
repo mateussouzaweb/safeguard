@@ -14,6 +14,13 @@ type passwordTempFile interface {
 	Name() string
 }
 
+func (config Config) passwordFile(input io.Reader, prompts io.Writer) (string, func(), error) {
+	if config.Type == DirectoryType {
+		return "", func() {}, nil
+	}
+	return PasswordFile(input, prompts, config.Password)
+}
+
 func PasswordFile(input io.Reader, prompts io.Writer, configured string) (string, func(), error) {
 	return passwordFile(input, prompts, configured, func() (passwordTempFile, error) {
 		return os.CreateTemp("", "safeguard-password-")

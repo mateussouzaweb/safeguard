@@ -40,6 +40,18 @@ func executeJob(request jobRequest, input io.Reader, output, prompts io.Writer, 
 		}()
 	}
 	cfg, err := readProjectConfig(source)
+	if action == "inspect" || action == "restore" {
+		if request.Snapshot == "" {
+			switch {
+			case err != nil:
+				return fmt.Errorf("could not determine whether --snapshot is required: %w", err)
+			case cfg.Repository.Type == repository.DirectoryType:
+				request.Snapshot = repository.CurrentBackup
+			default:
+				return fmt.Errorf("%s requires --snapshot <snapshot-id>", action)
+			}
+		}
+	}
 	if err != nil {
 		return err
 	}

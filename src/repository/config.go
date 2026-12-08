@@ -11,6 +11,12 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
+const (
+	BorgType      = "borg"
+	DirectoryType = "directory"
+	ResticType    = "restic"
+)
+
 type Factory func(directory, passwordFile, identity string) Repository
 
 type Config struct {
@@ -47,7 +53,7 @@ func ParseConfig(node *yaml.Node, providers map[string]Factory) (Config, error) 
 			settings.Password = value
 		case "retention":
 			settings.Retention = RetentionPolicy(value)
-			if !settings.Retention.Valid() {
+			if !settings.Retention.Valid() && settings.Retention != RetainNone {
 				return settings, errors.New("invalid repository.retention")
 			}
 		}
@@ -58,8 +64,18 @@ func ParseConfig(node *yaml.Node, providers map[string]Factory) (Config, error) 
 	if settings.Namespace == "" {
 		return settings, errors.New("repository.namespace is required in safeguard.yml")
 	}
-	if settings.Retention == "" {
+	if settings.Type == DirectoryType {
+		if settings.Retention != RetainNone {
+			return settings, errors.New("directory storage requires repository.retention: none")
+		}
+		if settings.Password != "" {
+			return settings, errors.New("directory storage does not accept repository.password")
+		}
+	} else if settings.Retention == "" {
 		return settings, errors.New("repository.retention is required in safeguard.yml")
+	}
+	if settings.Type != DirectoryType && settings.Retention == RetainNone {
+		return settings, errors.New("repository.retention: none requires directory storage")
 	}
 	if settings.Path == "" {
 		return settings, errors.New("repository.path is required in safeguard.yml")
@@ -76,6 +92,9 @@ func (config Config) Location() string {
 	path := config.Path
 	if filepath.IsLocal(path) && !strings.HasPrefix(path, "./") {
 		path = "./" + path
+	}
+	if config.Type == DirectoryType {
+		return "directory backup at " + path
 	}
 	return config.Type + " repository at " + path
 }

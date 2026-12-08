@@ -9,7 +9,7 @@ import (
 
 // Import stages a transfer under the workspace lock and installs a verified repository.
 func (workspace *Workspace) Import(config Config, input io.Reader, prompts io.Writer, fetch func(Mirror) error) error {
-	passwordFile, cleanup, err := PasswordFile(input, prompts, config.Password)
+	passwordFile, cleanup, err := config.passwordFile(input, prompts)
 	if err != nil {
 		return err
 	}
@@ -57,8 +57,8 @@ func (workspace *Workspace) Import(config Config, input io.Reader, prompts io.Wr
 
 	// Install the identity first so a visible repository always has its metadata.
 	// If an earlier install stopped there, reuse the same identity on retry.
-	metadata := filepath.Join(backup, identityFilename)
-	err = os.Link(filepath.Join(stage, identityFilename), metadata)
+	metadata := filepath.Join(backup, SafeguardFile)
+	err = os.Link(filepath.Join(stage, SafeguardFile), metadata)
 	if errors.Is(err, os.ErrExist) {
 		if info, err := os.Lstat(metadata); err != nil || !info.Mode().IsRegular() {
 			return errors.New("download requires a regular safeguard.json file")
@@ -72,6 +72,9 @@ func (workspace *Workspace) Import(config Config, input io.Reader, prompts io.Wr
 		}
 	} else if err != nil {
 		return err
+	}
+	if installer, ok := config.Open(directory, passwordFile, settings.Identity).(interface{ InstallDownloaded(string) error }); ok {
+		return installer.InstallDownloaded(stagedDirectory)
 	}
 	return os.Rename(stagedDirectory, directory)
 }

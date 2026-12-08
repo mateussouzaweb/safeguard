@@ -17,6 +17,7 @@ import (
 )
 
 type manifest struct {
+	CapturedAt   *time.Time        `json:"capturedAt,omitempty"`
 	Version      int               `json:"version"`
 	Identity     string            `json:"identity"`
 	Daemon       string            `json:"daemon"`
@@ -59,7 +60,12 @@ func Capture(source string, backup, recovery Operation, session repository.Sessi
 	if !matchImages(services, actual, resolved) {
 		return errors.New("running and configured service images differ")
 	}
-	temporary, err := os.MkdirTemp("", "backup-")
+	var temporary string
+	if stager, ok := repo.(repository.CaptureStager); ok {
+		temporary, err = stager.StageCapture()
+	} else {
+		temporary, err = os.MkdirTemp("", "backup-")
+	}
 	if err != nil {
 		return err
 	}
@@ -74,9 +80,18 @@ func Capture(source string, backup, recovery Operation, session repository.Sessi
 			return err
 		}
 	}
+	capturedAt := time.Now().UTC()
 	record := manifest{
-		Version: 1, Identity: session.Identity, Daemon: daemon,
+		CapturedAt: &capturedAt,
+		Version:    1, Identity: session.Identity, Daemon: daemon,
 		Limitations: backup.Limitations, RecoveryHash: hash, Images: images, ImageIDs: actual,
+	}
+	if storage, ok := repo.(repository.CaptureMetadataStore); ok {
+		raw, err := json.Marshal(record)
+		if err != nil {
+			return err
+		}
+		return storage.CaptureWithMetadata(temporary, policy, raw)
 	}
 	file, err := os.OpenFile(filepath.Join(temporary, manifestFile), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -128,7 +143,12 @@ func Restore(source, id, destinationPath string, recovery Operation, session rep
 		return err
 	}
 	var record manifest
-	raw, err := os.ReadFile(filepath.Join(temporary, manifestFile))
+	var raw []byte
+	if storage, ok := session.Repository.(repository.CaptureMetadataStore); ok {
+		raw, err = storage.RestoreMetadata()
+	} else {
+		raw, err = os.ReadFile(filepath.Join(temporary, manifestFile))
+	}
 	if err != nil {
 		return err
 	}

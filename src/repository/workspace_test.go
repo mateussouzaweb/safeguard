@@ -71,7 +71,7 @@ func TestWorkspaceImportInstallsOnlyVerifiedRepository(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer ws.Close()
-			metadata := filepath.Join(ws.dir, identityFilename)
+			metadata := filepath.Join(ws.dir, SafeguardFile)
 			if tc.existingIdentity != "" {
 				if err := writeIdentity(metadata, Identity{tc.existingIdentity, "example"}); err != nil {
 					t.Fatal(err)
@@ -89,7 +89,7 @@ func TestWorkspaceImportInstallsOnlyVerifiedRepository(t *testing.T) {
 				if !reflect.DeepEqual(m, want) || filepath.Dir(stage) != ws.dir || stage == ws.dir {
 					t.Fatalf("unexpected staging mirror: %+v", m)
 				}
-				if err := writeIdentity(filepath.Join(stage, identityFilename), Identity{"example:source", "example"}); err != nil {
+				if err := writeIdentity(filepath.Join(stage, SafeguardFile), Identity{"example:source", "example"}); err != nil {
 					t.Fatal(err)
 				}
 				if !tc.missingRepo {
@@ -136,7 +136,7 @@ func TestWorkspaceImportInstallsOnlyVerifiedRepository(t *testing.T) {
 
 func TestLoadIdentityMigratesLegacyMetadata(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, identityFilename)
+	path := filepath.Join(dir, SafeguardFile)
 	testsupport.WriteFile(t, path, `{"identity":"example:old-project"}`)
 	_, err := LoadIdentity(dir, "new-project", "other", nil, false)
 	testsupport.RequireError(t, err, "does not match")
@@ -255,8 +255,8 @@ func TestMirrorSourceRequiresRepositoryDirectoryAndRegularIdentity(t *testing.T)
 	_, err = workspace.MirrorSource(nil)
 	testsupport.RequireError(t, err, "requires a local repository directory")
 	testsupport.Dir(t, workspace.dir, repositoryDirectory)
-	identity := filepath.Join(workspace.dir, identityFilename)
-	target := filepath.Join(t.TempDir(), identityFilename)
+	identity := filepath.Join(workspace.dir, SafeguardFile)
+	target := filepath.Join(t.TempDir(), SafeguardFile)
 	testsupport.WriteFile(t, target, "{}")
 	if err := os.Symlink(target, identity); err != nil {
 		t.Fatal(err)
@@ -273,7 +273,7 @@ func TestLoadIdentityRejectsInvalidMetadata(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			backup := t.TempDir()
-			path := filepath.Join(backup, identityFilename)
+			path := filepath.Join(backup, SafeguardFile)
 			testsupport.WriteFile(t, path, tc.raw)
 			_, err := LoadIdentity(backup, "project", "other", nil, false)
 			testsupport.RequireError(t, err, tc.want)

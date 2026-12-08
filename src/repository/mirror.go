@@ -4,7 +4,6 @@ import "path/filepath"
 
 const (
 	repositoryDirectory = "repository"
-	identityFilename    = "safeguard.json"
 )
 
 // Mirror describes the selected paths to transfer relative to Root.
@@ -16,7 +15,7 @@ type Mirror struct {
 func describeMirror(root string, repo Repository) Mirror {
 	mirror := Mirror{
 		Root:        root,
-		Files:       []string{identityFilename},
+		Files:       []string{SafeguardFile},
 		Directories: []string{repositoryDirectory},
 	}
 	files, directories := repo.TransientPaths()
