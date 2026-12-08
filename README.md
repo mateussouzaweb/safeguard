@@ -1,8 +1,8 @@
 # Safeguard
 
-Safeguard helps you prepare for recovery before you need it. Define what a project needs to preserve and how it should be restored. Safeguard makes those steps repeatable, verifies each backup, and lets you recover from a snapshot you choose.
+Safeguard helps you define what a project needs to preserve and how to restore it. Safeguard makes those steps repeatable, verifies each backup, and lets you restore a snapshot you choose.
 
-Safeguard runs the backup steps you define in `safeguard.yml` and stores snapshots in an encrypted Restic or BorgBackup repository. It can mirror the repository to S3-compatible storage with rclone or to a filesystem directory with rsync. Each snapshot records the restore steps, so you can recover from the local repository or download a copy from a mirror first.
+Safeguard runs the backup steps you define in `safeguard.yml` and stores snapshots in an encrypted Restic or BorgBackup repository, or keeps one backup as ordinary files in directory mode. It can mirror the repository to S3-compatible storage with rclone or to a filesystem directory with rsync. Restore from the local backup or download a copy from a mirror first. Restore runs the steps configured in the restore project.
 
 ## Get started
 
@@ -80,30 +80,30 @@ Use a snapshot ID from `safeguard list`.
 
 ```bash
 # Restore into a separate directory
-safeguard restore --snapshot "$SNAPSHOT_ID" --destination /path/to/recovery-project
+safeguard restore --snapshot "$SNAPSHOT_ID" --destination /path/to/restore-project
 ```
 
-Omit `--destination` to restore into the project directory. In-place recovery can overwrite files or change live services, and an interrupted restore can leave partial changes. For a separate Compose destination, use an isolated project with matching images.
+Omit `--destination` to restore into the project directory. An in-place restore can overwrite files or change live services, and an interrupted restore can leave partial changes. For a separate Compose destination, use an isolated project (give it its own volumes and networks, keep bind mounts inside the restore directory, and avoid publishing ports or using host networking).
 
-Confirm recovery, then reply `yes` to run a step, `skip` to omit it, or `no` to cancel the restore. All prompts are answered before execution begins.
+Confirm the restore, then reply `yes` to run a step, `skip` to omit it, or `no` to cancel the restore. All prompts are answered before execution begins.
 
-## Sync and Recovery
+## Sync and Restore
 
 ### Sync remote mirrors
 
 After a local backup passes verification and retention completes, Safeguard mirrors the encrypted repository and `safeguard.json` to every configured remote. It attempts all remotes and reports each failed upload while keeping the local snapshot available. Run `safeguard sync` to verify the local repository and retry the uploads without capturing new data.
 
-### Recover from a remote
+### Restore from a remote
 
-For disaster recovery, keep a separate copy of `safeguard.yml` and the repository password. Put the configuration in a recovery project and run:
+To restore on a replacement host, keep a separate copy of `safeguard.yml` and the repository password. Put the configuration in a restore project and run:
 
 ```bash
-safeguard download --project /path/to/recovery-project --remote primary
-safeguard list --project /path/to/recovery-project
-safeguard restore --project /path/to/recovery-project --snapshot "$SNAPSHOT_ID"
+safeguard download --project /path/to/restore-project --remote primary
+safeguard list --project /path/to/restore-project
+safeguard restore --project /path/to/restore-project --snapshot "$SNAPSHOT_ID"
 ```
 
-`download` selects the sole configured remote automatically. With multiple remotes, pass `--remote <id>`. For S3, it can use read-only credentials with list and read access. It verifies the downloaded repository with the repository password before installing it, and requires the configured backup directory to have no existing `repository/`. The downloaded `safeguard.json` preserves the original identity even if the recovery project has a different directory name.
+`download` selects the sole configured remote automatically. With multiple remotes, pass `--remote <id>`. For S3, it can use read-only credentials with list and read access. It verifies the downloaded repository with the repository password before installing it, and requires the configured backup directory to have no existing `repository/`. The downloaded `safeguard.json` preserves the original identity even if the restore project has a different directory name.
 
 ### Command flags
 
@@ -111,7 +111,7 @@ safeguard restore --project /path/to/recovery-project --snapshot "$SNAPSHOT_ID"
 | --- | --- | --- |
 | `--project` | All commands | Project directory. Defaults to the current directory. |
 | `--remote` | `download` | Remote ID. Required when multiple remotes are configured. |
-| `--snapshot` | `inspect`, `restore` | Required ID of the snapshot to restore. |
+| `--snapshot` | `inspect`, `restore` | Snapshot ID. Optional for directory mode, which defaults to `current`. |
 
 ## Scheduling
 

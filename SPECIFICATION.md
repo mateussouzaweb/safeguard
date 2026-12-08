@@ -16,11 +16,11 @@
 
 | Field | Required | Description |
 | --- | --- | --- |
-| `type` | Yes | Select `restic` or `borg` explicitly. |
+| `type` | Yes | Select `restic`, `borg`, or `directory` explicitly. |
 | `path` | Yes | Local backup directory, such as `./backup`. Relative paths are resolved from the project directory. |
 | `namespace` | Yes | Repository namespace. Use letters, digits, dots, underscores, and hyphens. |
-| `password` | No | Repository password. If omitted, supply it on the first line of stdin. Accepts [environment references](#credential-references). |
-| `retention` | Yes | [Snapshot retention policy](#retention-and-storage). |
+| `password` | No | Password for Restic or Borg. If omitted, supply it on the first line of stdin. Accepts [environment references](#credential-references). |
+| `retention` | Yes | Use `none` for directory mode or a [snapshot retention policy](#retention-and-storage) for Borg and Restic. |
 
 ```yaml
 repository:
@@ -31,7 +31,7 @@ repository:
   retention: last-three
 ```
 
-With the `borg` provider, Safeguard creates an encrypted `repokey-blake2` repository. Use an empty backup location when changing providers. Keep the same `repository.type` in the recovery project that you use for `download` and `restore`. [Borg repository encryption](https://borgbackup.readthedocs.io/en/stable/usage/init.html)
+With the `borg` provider, Safeguard creates an encrypted `repokey-blake2` repository. Use an empty backup location when changing providers. Keep the same `repository.type` in the restore project that you use for `download` and `restore`. [Borg repository encryption](https://borgbackup.readthedocs.io/en/stable/usage/init.html)
 
 ## Retention and Storage
 
@@ -45,7 +45,7 @@ Set `repository.retention` in `safeguard.yml`.
 
 ## Backup and Restore Jobs
 
-The `backup` and `restore` sections use the same fields. A snapshot records the restore definition it was created with. Keep a copy of that definition for recovery.
+The `backup` and `restore` sections use the same fields. Restore uses the steps configured in the restore project.
 
 | Field | Required | Description |
 | --- | --- | --- |
