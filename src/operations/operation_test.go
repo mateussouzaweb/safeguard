@@ -52,9 +52,6 @@ func TestServiceStepContexts(t *testing.T) {
 			if step.Context != context || step.Action != action {
 				t.Errorf("unexpected step: %+v", step)
 			}
-			if services := ServiceNames(operation); (len(services) == 1) != (context == "compose") {
-				t.Errorf("wrong Compose services for %s: %v", context, services)
-			}
 		}
 	}
 }

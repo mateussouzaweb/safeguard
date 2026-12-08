@@ -149,10 +149,6 @@ func fakeRestic(mode string, args []string) error {
 
 func fakeDocker(mode string, args []string) error {
 	command := strings.Join(args, " ")
-	if command == "info --format {{.ID}}" && mode != "operations" {
-		_, err := fmt.Fprintln(os.Stdout, os.Getenv("TEST_DAEMON"))
-		return err
-	}
 	switch mode {
 	case "operations":
 		return fakeDockerOperations(command)
@@ -227,57 +223,10 @@ func checkCommandInput(expected string) error {
 	return nil
 }
 func fakeDockerRecovery(command string) error {
-	flag := func(name string) bool { return os.Getenv(name) == "yes" }
-	var out string
 	switch command {
-	case "compose config --format json":
-		ports := "[]"
-		if flag("TEST_PUBLISHED_PORT") {
-			ports = `[{"published":"80"}]`
-		}
-		out = fmt.Sprintf(`{
-			"name":"recovery",
-			"services":{"db":{"image":"db:1","ports":%s,"volumes":[{"type":"volume","source":"db-data","target":"/data"}],"networks":{"private":{}}}},
-			"volumes":{"db-data":{"name":"db-data","driver":"local"}},
-			"networks":{"private":{"internal":true,"external":%t}}
-		}`, ports, flag("TEST_EXTERNAL_NETWORK"))
-	case "compose ps -aq --no-trunc", "compose ps -aq --no-trunc db":
-		out = "container1\n"
-	case "image inspect db:1":
-		out = `[{"Id":"sha256:old"}]`
-		if flag("TEST_CHANGED_IMAGE") {
-			out = `[{"Id":"sha256:new"}]`
-		}
-	case "inspect container1":
-		mount, mode := "db-data", "private"
-		if flag("TEST_STALE_MOUNT") {
-			mount = "other"
-		}
-		if flag("TEST_CONTAINER_NETWORK") {
-			mode = "container:production"
-		}
-		out = fmt.Sprintf(`[{
-			"Image":"sha256:old",
-			"Config":{"Labels":{"com.docker.compose.project":"recovery","com.docker.compose.service":"db"}},
-			"Mounts":[{"Type":"volume","Destination":"/data","Name":%q,"Driver":"local","RW":true}],
-			"HostConfig":{"PortBindings":{},"NetworkMode":%q},
-			"NetworkSettings":{"Networks":{"private":{}}}
-		}]`, mount, mode)
-	case "network inspect private":
-		members := `{"container1":{}}`
-		if flag("TEST_SHARED_NETWORK") {
-			members = `{"container1":{},"other":{}}`
-		}
-		out = fmt.Sprintf(`[{"Internal":true,"Driver":"bridge","Containers":%s}]`, members)
-	case "volume inspect db-data":
-		out = `[{"Driver":"local","Options":{}}]`
-	case "ps -aq --no-trunc --filter volume=db-data":
-		out = "container1\n"
-		if flag("TEST_SHARED") {
-			out += "other-container\n"
-		}
 	case "compose exec -T db dump":
-		out = "data"
+		_, err := io.WriteString(os.Stdout, "data")
+		return err
 	case "compose exec -T db restore":
 		if err := checkCommandInput("data"); err != nil {
 			return err
@@ -286,6 +235,4 @@ func fakeDockerRecovery(command string) error {
 	default:
 		return fmt.Errorf("unexpected Docker command: %s", command)
 	}
-	_, err := io.WriteString(os.Stdout, out)
-	return err
 }

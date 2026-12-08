@@ -11,9 +11,9 @@ import (
 )
 
 type captureRecord struct {
-	Version    int
-	Identity   string
-	CapturedAt time.Time
+	Version    int       `json:"version"`
+	Identity   string    `json:"identity"`
+	CapturedAt time.Time `json:"capturedAt"`
 }
 
 func (s store) parseRecord(raw []byte) (captureRecord, error) {
@@ -34,10 +34,6 @@ func readRecord(path string) ([]byte, error) {
 		return nil, errors.New("directory backup metadata must be a regular file")
 	}
 	return os.ReadFile(path)
-}
-
-func (s store) RestoreMetadata() ([]byte, error) {
-	return repository.ReadCaptureMetadata(filepath.Dir(s.root))
 }
 
 // Keep the record with the staged tree until publication is complete. If the

@@ -103,29 +103,6 @@ func TestComposeSteps(t *testing.T) {
 	testsupport.RequireError(t, ExecuteSteps(steps, project, artifacts, "restore", io.Discard), "Docker Compose cp failed")
 }
 
-func TestComposeFileTransfers(t *testing.T) {
-	root := t.TempDir()
-	bin := testsupport.Dir(t, root, "bin")
-	artifacts := testsupport.Dir(t, root, "artifacts")
-	file := filepath.Join(root, "report.tar")
-	writeArchive(t, file, tar.Header{Name: "report", Mode: 0o600, Size: 4})
-	testsupport.InstallCommand(t, bin, "docker", "operations")
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("TEST_LOG", filepath.Join(root, "commands"))
-	t.Setenv("TEST_FILE", file)
-	for _, action := range []string{"copy", "compress"} {
-		capture := Step{Context: "compose", Action: action, Service: "app", Path: "/report", Artifact: action, Direction: "capture"}
-		if err := executeStep(capture, root, artifacts, "capture"); err != nil {
-			t.Fatalf("%s capture: %v", action, err)
-		}
-		restore := capture
-		restore.Direction, restore.Path = "restore", "/renamed"
-		if err := executeStep(restore, root, artifacts, "restore"); err != nil {
-			t.Fatalf("%s restore: %v", action, err)
-		}
-	}
-}
-
 func TestArchiveRejectsUnsafeEntries(t *testing.T) {
 	for _, entry := range []tar.Header{
 		{Name: "../outside", Typeflag: tar.TypeReg},

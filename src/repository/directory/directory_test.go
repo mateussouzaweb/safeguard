@@ -10,7 +10,6 @@ import (
 )
 
 const testIdentity = "test:project"
-const testRecord = `{"version":1,"identity":"test:project","capturedAt":"2026-12-08T12:00:00Z"}`
 
 func newStore(t *testing.T) store {
 	t.Helper()
@@ -35,8 +34,11 @@ func TestCaptureReplacesCurrentBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	testsupport.WriteFile(t, filepath.Join(stage, "data"), "incomplete")
-	if err := backup.CaptureWithMetadata(stage, repository.RetainNone, nil); err == nil {
-		t.Fatal("capture published staging without recovery metadata")
+	if err := os.Symlink("data", filepath.Join(stage, "symlink")); err != nil {
+		t.Fatal(err)
+	}
+	if err := backup.Capture(stage, repository.RetainNone); err == nil {
+		t.Fatal("capture published an unsupported artifact")
 	}
 	checkData(t, backup.current(), "first")
 
@@ -87,7 +89,7 @@ func TestCaptureRejectsUnrelatedOutputCollision(t *testing.T) {
 	output := filepath.Dir(backup.root)
 	testsupport.WriteFile(t, filepath.Join(output, "data"), "unrelated")
 	stage := stageBackup(t, backup, "captured")
-	if err := backup.CaptureWithMetadata(stage, repository.RetainNone, []byte(testRecord)); err == nil {
+	if err := backup.Capture(stage, repository.RetainNone); err == nil {
 		t.Fatal("capture replaced an unrelated file")
 	}
 	checkData(t, output, "unrelated")
@@ -107,7 +109,7 @@ func TestInstallDownloadedPublishesRootArtifacts(t *testing.T) {
 func capture(t *testing.T, backup store, content string) {
 	t.Helper()
 	stage := stageBackup(t, backup, content)
-	if err := backup.CaptureWithMetadata(stage, repository.RetainNone, []byte(testRecord)); err != nil {
+	if err := backup.Capture(stage, repository.RetainNone); err != nil {
 		t.Fatal(err)
 	}
 }

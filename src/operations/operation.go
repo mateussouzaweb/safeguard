@@ -1,9 +1,6 @@
 package operations
 
-import (
-	"slices"
-	"strings"
-)
+import "strings"
 
 type Operation struct {
 	Limitations []string
@@ -27,21 +24,4 @@ func ValidArtifactPath(value string) bool {
 		}
 	}
 	return true
-}
-
-func ServiceNames(operations ...Operation) []string {
-	names := map[string]bool{}
-	for _, operation := range operations {
-		for _, step := range operation.Steps {
-			if step.Context == "compose" {
-				names[step.Service] = true
-			}
-		}
-	}
-	result := make([]string, 0, len(names))
-	for name := range names {
-		result = append(result, name)
-	}
-	slices.Sort(result)
-	return result
 }

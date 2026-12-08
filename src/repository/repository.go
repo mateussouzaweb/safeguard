@@ -9,12 +9,6 @@ type CaptureStager interface {
 	StageCapture() (string, error)
 }
 
-// CaptureMetadataStore stores recovery metadata outside the backup artifacts.
-type CaptureMetadataStore interface {
-	CaptureWithMetadata(source string, policy RetentionPolicy, metadata []byte) error
-	RestoreMetadata() ([]byte, error)
-}
-
 // Repository manages the snapshots stored in a local backup repository.
 type Repository interface {
 	Initialized() (bool, error)

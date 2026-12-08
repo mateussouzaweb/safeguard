@@ -50,7 +50,6 @@ func (workspace *Workspace) repositoryPath() string {
 
 type Session struct {
 	Repository Repository
-	Identity   string
 	Location   string
 	cleanup    func()
 }
@@ -76,7 +75,7 @@ func (workspace *Workspace) Open(config Config, creating bool, input io.Reader, 
 		cleanup()
 		return Session{}, err
 	}
-	return Session{Repository: config.Open(directory, password, identity.Identity), Identity: identity.Identity, Location: config.Location(), cleanup: cleanup}, nil
+	return Session{Repository: config.Open(directory, password, identity.Identity), Location: config.Location(), cleanup: cleanup}, nil
 }
 
 func (session Session) Close() {

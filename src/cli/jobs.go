@@ -82,7 +82,7 @@ func executeJob(request jobRequest, input io.Reader, output, prompts io.Writer, 
 
 	switch action {
 	case "backup":
-		if err := operations.Capture(source, cfg.Backup, cfg.Restore, session, cfg.Repository.Retention, output); err != nil {
+		if err := operations.Capture(source, cfg.Backup, session, cfg.Repository.Retention, output); err != nil {
 			return err
 		}
 		return remote.Sync(cfg.Remotes, workspace, session.Repository, output)

@@ -1,12 +1,14 @@
 package directory
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"github.com/mateussouzaweb/safeguard/src/operations/host"
 	"github.com/mateussouzaweb/safeguard/src/repository"
@@ -104,23 +106,9 @@ func (s store) Capture(source string, policy repository.RetentionPolicy) error {
 	if source != filepath.Join(s.root, pending) {
 		return errors.New("directory backup must be captured into its staging directory")
 	}
-	raw, err := readRecord(filepath.Join(source, captureJournal))
+	raw, err := json.Marshal(captureRecord{Version: 1, Identity: s.identity, CapturedAt: time.Now().UTC()})
 	if err != nil {
 		return err
-	}
-	if _, err := s.parseRecord(raw); err != nil {
-		return err
-	}
-	initialized, err := s.Initialized()
-	if err != nil {
-		return err
-	}
-	return s.install(source, initialized)
-}
-
-func (s store) CaptureWithMetadata(source string, policy repository.RetentionPolicy, raw []byte) error {
-	if source != filepath.Join(s.root, pending) {
-		return errors.New("directory backup must be captured into its staging directory")
 	}
 	file, err := os.OpenFile(filepath.Join(source, captureJournal), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -130,7 +118,11 @@ func (s store) CaptureWithMetadata(source string, policy repository.RetentionPol
 	if err := errors.Join(writeErr, file.Close()); err != nil {
 		return err
 	}
-	return s.Capture(source, policy)
+	initialized, err := s.Initialized()
+	if err != nil {
+		return err
+	}
+	return s.install(source, initialized)
 }
 
 func (s store) InstallDownloaded(directory string) error {
@@ -252,7 +244,7 @@ func (s store) inspect(root string) (repository.SnapshotInspection, error) {
 	if err != nil {
 		return report, err
 	}
-	raw, err := s.RestoreMetadata()
+	raw, err := repository.ReadCaptureMetadata(filepath.Dir(s.root))
 	if err != nil {
 		return report, err
 	}

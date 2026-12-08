@@ -30,7 +30,6 @@ func newRunnerFixture(t *testing.T) runnerFixture {
 	t.Setenv("TEST_SNAPSHOT", testsupport.Dir(t, root, "snapshot"))
 	t.Setenv("TEST_SNAPSHOT_ID", f.id)
 	t.Setenv("TEST_LOG", f.log)
-	t.Setenv("TEST_DAEMON", "source")
 	testsupport.InstallCommand(t, f.bin, "restic", "runner")
 	return f
 }
@@ -301,7 +300,7 @@ func TestRecoveryRequiresConfirmation(t *testing.T) {
 	}
 }
 
-func TestRunnerRecoveryValidation(t *testing.T) {
+func TestRunnerComposeRecovery(t *testing.T) {
 	f := newRunnerFixture(t)
 	f.definitions(t, "{id: data, context: compose, action: exec, service: db, command: [dump], output: dump}",
 		"{id: data, context: compose, action: exec, service: db, command: [restore], input: dump}")
@@ -309,21 +308,6 @@ func TestRunnerRecoveryValidation(t *testing.T) {
 	var output bytes.Buffer
 	if err := f.run(&output, "backup"); err != nil {
 		t.Fatal(err)
-	}
-	for _, scenario := range []struct{ flag, errorText string }{
-		{"TEST_SHARED", "volume is shared with another project"},
-		{"TEST_STALE_MOUNT", "volume differs from its configuration"},
-		{"TEST_CHANGED_IMAGE", "configured recovery images are incompatible"},
-		{"TEST_CONTAINER_NETWORK", "container networking differs"},
-		{"TEST_PUBLISHED_PORT", "must not publish ports"},
-		{"TEST_EXTERNAL_NETWORK", "requires isolated internal networks"},
-		{"TEST_SHARED_NETWORK", "network is not isolated"},
-	} {
-		t.Run(scenario.flag, func(t *testing.T) {
-			t.Setenv(scenario.flag, "yes")
-			testsupport.RequireError(t, f.run(&output, "restore", "--snapshot", f.id, "--destination", f.destination), scenario.errorText)
-			testsupport.RequireMissing(t, f.log)
-		})
 	}
 	if err := f.run(&output, "restore", "--snapshot", f.id, "--destination", f.destination); err != nil {
 		t.Fatal(err)
